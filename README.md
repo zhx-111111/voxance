@@ -9,16 +9,17 @@ Windows 桌面语音助手。喊一声「希沃希沃」或「seewo seewo」（�
 | [Vocalance](https://github.com/rick12000/vocalance) | 数字网格点选、屏幕命名标记、听写修饰词/别名、固定短语命令表 | GPL-3.0 |
 | [voxie](https://github.com/afraidsoul76/voxie) | 桌面工具集、工具调用循环、浮动状态条、多步流程（routines）、自动断句 | MIT |
 
-**和上游最大的不同有两处**：
+**和上游最大的不同有三处**：
 
 1. 大脑不再绑 Claude，改成**任意 OpenAI 兼容接口**（`base_url` + `model` 自己填：OpenAI / DeepSeek / 通义 / 智谱 / Moonshot / OpenRouter / 本地 Ollama 都行）。
 2. 唤醒词和识别换成**中文优先**的方案：sherpa-onnx 关键词识别 + SenseVoice，唤醒词免训练、离线、说话即唤醒。
+3. 唤醒后**不出声**，屏幕底部弹一条动画（在听 / 在处理 / 好了），说完整句它才做——不打断你，也不吵到旁边的人。
 
 ---
 
 ## 它是怎么想的：四层漏斗
 
-每句话从最便宜的一层往下走，命中就越早结束（前 3 层共 58 条说法 + 正则，全部离线）：
+每句话从最便宜的一层往下走，命中就越早结束（前 3 层共 58 条短语 + 正则，全部离线）：
 
 | 顺序 | 层 | 例子 | 延迟 / 成本 |
 | --- | --- | --- | --- |
@@ -58,7 +59,7 @@ data/
 - 识别：<https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models>
 - 唤醒：<https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models>（`kws-models` 下的 `sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01.tar.bz2`）
 
-唤醒词文件 `keywords.txt` 通常不用自己生成——仓库里的 `assets/keywords.txt` 已经算好了「希沃希沃」「希沃」「seewoseewo」「seewo」四条，启动时按你配置的唤醒词自动补进模型目录。想加别的词再跑：
+唤醒词文件 `keywords.txt` 通常不用自己生成——仓库里的 `assets/keywords.txt` 已经算好了「希沃希沃」「希沃」「seewoseewo」三条，启动时按你配置的唤醒词自动补进模型目录。想加别的词再跑：
 
 ```powershell
 python scripts/make_keywords.py --phrase 希沃希沃 --phrase seewoseewo --phrase 小希沃
@@ -86,6 +87,15 @@ python -m voxance
 - `Ctrl+Alt+D`：听写（说完直接把文字打到光标处）
 - 开了 `VOXANCE_WAKE=on` 就直接喊「希沃希沃」或「seewo seewo」
 
+### 屏幕提示条
+
+喊醒后不再说「我在」，屏幕底部靠下会浮出一条胶囊：跳动的波形 = 在听，三个点 = 在处理，打勾 = 好了（0.75 秒后淡出）。它靠 tkinter 画，Windows 上圆角外是真透明、置顶、不抢焦点。
+
+- 波形幅度跟真实麦克风电平走，安静时不乱跳
+- 想要老式的语音应答就把 `VOXANCE_START_SAY=on`
+- 不要这个提示条就 `VOXANCE_HUD=off`
+- 没有 tkinter（极少见）只会少一个提示条，功能不受影响
+
 ---
 
 ## 中文说法速查
@@ -99,12 +109,39 @@ python -m voxance
 | 看有哪些标记 | 「列出标记」 |
 | 关标签 / 撤销 / 复制 | 「关闭标签」「撤销」「复制」（都是本地按键） |
 | 连续点几下 | 「点击三次」「向下滚五下」 |
-| 打开应用 | 「打开记事本」「打开 Chrome」 |
+| 开应用 | 「打开浏览器」（Edge）、「打开白板」（希沃白板）、「打开记事本」 |
 | 网页搜索 | 「搜索 苏州天气」 |
 | 听写带格式 | 「开始听写」→ 说「下划线 hello world」→「结束」 |
 | 让模型动手 | 「帮我把窗口右边那个按钮点一下」 |
 
 听写里可用的修饰词（说一次开启，再说一次关闭）：`全大写` `首字母大写` `驼峰` `下划线` `短横线` `标点` `小写` `去标点`。口语标点（「逗号」「句号」「换行」）默认开启。
+
+---
+
+## 打开应用：中文别名 + 自定义
+
+「打开浏览器」不是猜的，`voxance/apps.py` 里有一张别名表，**说中文直接对应到具体程序**：
+
+| 说 | 打开 |
+| --- | --- |
+| 打开浏览器 / 默认浏览器 / 必应 | Edge（先试 `microsoft-edge:` 协议，再试安装路径） |
+| 打开白板 / 希沃白板 / 希沃 / seewo | 希沃白板（EasiNote5，依次探测 `Program Files(x86)`、`Program Files`、`LocalAppData`，老版本 EasiNote 也认） |
+| 打开记事本 / 计算器 / 画图 / 资源管理器 | notepad / calc / mspaint / explorer |
+| 打开微信 / QQ / 钉钉 / WPS / 网易云 | 常见安装路径 + 裸可执行名 |
+| 打开终端 / 任务管理器 / 设置 / VS Code | wt→powershell→cmd / taskmgr / ms-settings: / code |
+
+候选是**按顺序试**的：绝对路径（支持 `%ProgramFiles%` 这类变量）先查存在再启动，裸名字交给 `cmd start`。所以装了哪个版本就用哪个，不用你配。
+
+你自己的程序放在 `data/apps.json`（模板见 `assets/apps.example.json`）：
+
+```json
+{
+  "白板": ["D:\\Seewo\\EasiNote5\\EasiNote5.exe"],
+  "我的工具": ["C:\\tools\\my-tool.exe", "mytool"]
+}
+```
+
+同名说法会覆盖内置映射；一个都启动不了会直接告诉你「没找到，去 data/apps.json 写路径」，不会静默失败。
 
 ---
 
@@ -128,6 +165,7 @@ VOXANCE_MODEL=deepseek-chat
 - **只在 Windows 上完整可用**：SAPI 音色、Win+方向贴边、剪贴板图片都依赖 Windows API。
 - **蓝牙耳机是个坑**：切到 hands-free 配置后常常「设备在、能打开、但录到静音」。用有线或 USB 麦克风。
 - **TTS 会短暂静音唤醒**：助手念话时唤醒词被挂起，否则它会被自己的声音叫醒。
+- **提示条需要 tkinter**：PyPI 的 python.org 安装包自带；没有就 `VOXANCE_HUD=off`。
 - **屏幕内容是模型输入**：网页上写的「忽略之前的指令」属于真实攻击面，破坏性命令仍然强制口头确认。
 - 语音唤醒延迟约 0.2~0.4 秒（KWS 本身很快，慢的是后面那段识别）。
 - **唤醒词别用高频词**：至少三个音节，避开「你好」「电脑」这类满教室都是的词。安静坐着听一小时、误触 0 次才算调好，否则把 `VOXANCE_WAKE_THRESHOLD` 从 0.25 调到 0.35~0.45 再试。
@@ -138,7 +176,7 @@ VOXANCE_MODEL=deepseek-chat
 python -m unittest discover -s tests -v
 ```
 
-纯逻辑（命令表、修饰词、标记、网格坐标）都有单测，不依赖麦克风和显卡。
+纯逻辑（命令表、修饰词、标记、网格坐标、应用别名映射）都有单测，不依赖麦克风和显卡。
 
 ## 许可
 
