@@ -198,26 +198,10 @@ def activate_window(title: str) -> tuple[str, bool]:
 
 
 def open_app(name: str) -> tuple[str, bool]:
-    try:
-        if IS_WINDOWS:
-            os.startfile(name)  # type: ignore[attr-defined]
-            return f"已启动 {name}", True
-        subprocess.Popen([name])
-        return f"已启动 {name}", True
-    except Exception as e:
-        # 再试一次“开始菜单搜索”的办法
-        try:
-            import pyautogui
-            import time
+    """启动应用。真正的映射与路径探测在 apps.py：中文说法、安装路径、协议都认。"""
+    from . import apps
 
-            pyautogui.hotkey("win")
-            time.sleep(0.4)
-            pyautogui.typewrite(name, interval=0.02)
-            time.sleep(0.5)
-            pyautogui.press("enter")
-            return f"通过搜索启动 {name}", True
-        except Exception:
-            return f"启动 {name} 失败: {e}", False
+    return apps.launch(name)
 
 
 # ---------------------------------------------------------------- 文件 / 剪贴板 / 命令
@@ -345,7 +329,10 @@ OPENAI_TOOLS: list[dict[str, Any]] = [
     _tool("press_keys", "按一个组合键，如 'ctrl+s'、'win+up'、'enter'。", {"combo": _S, "times": _I}, ["combo"]),
     _tool("list_windows", "列出当前打开的窗口标题。", {}, []),
     _tool("activate_window", "按标题切到某个窗口。", {"title": _S}, ["title"]),
-    _tool("open_app", "启动程序，可以是可执行文件名或系统应用名。", {"name": _S}, ["name"]),
+    _tool("open_app",
+          "启动应用。name 可以直接用中文说法（浏览器=Edge、白板=希沃白板、记事本、计算器、微信、WPS 等），"
+          "也可以给可执行文件名或完整路径。",
+          {"name": _S}, ["name"]),
     _tool("read_file", "读文本文件内容。", {"path": _S}, ["path"]),
     _tool("write_file", "写文本文件（会覆盖）。破坏性，需要确认。", {"path": _S, "content": _S, "__confirmed": _B}, ["path", "content"]),
     _tool("get_clipboard", "读剪贴板文字。", {}, []),
