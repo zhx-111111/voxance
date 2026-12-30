@@ -70,7 +70,13 @@ class LLM:
 
     @property
     def system_prompt(self) -> str:
-        return SYSTEM_ZH if self.cfg.language == "zh" else SYSTEM_EN
+        from . import apps
+
+        base = SYSTEM_ZH if self.cfg.language == "zh" else SYSTEM_EN
+        names = apps.describe()
+        if names:
+            base += "\n\n可以直接用 open_app 打开这些应用（中文说法即可）：" + names + "。"
+        return base
 
     # ---------------- 入口 ----------------
 

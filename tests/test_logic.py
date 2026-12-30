@@ -114,5 +114,96 @@ class TestRouter(unittest.TestCase):
         self.assertEqual(_cn_to_int("一四三"), 143)
 
 
+class TestApps(unittest.TestCase):
+    """「打开浏览器」要开 Edge，「打开白板」要开希沃白板——这类映射必须确定。"""
+
+    def setUp(self):
+        from voxance import apps
+
+        self.apps = apps
+
+    def test_norm(self):
+        self.assertEqual(self.apps.norm(" Seewo-白板 "), "seewo白板")
+        self.assertEqual(self.apps.norm("Microsoft Edge"), "microsoftedge")
+
+    def test_expand_env_var(self):
+        import os
+
+        os.environ["VOX_TEST_DIR"] = r"C:\x"
+        self.assertEqual(self.apps.expand(r"%VOX_TEST_DIR%\a.exe"), r"C:\x\a.exe")
+        self.assertEqual(self.apps.expand(r"%NO_SUCH_VAR%\a.exe"), r"%NO_SUCH_VAR%\a.exe")
+
+    def test_looks_like_path(self):
+        self.assertTrue(self.apps.looks_like_path(r"C:\a\b.exe"))
+        self.assertTrue(self.apps.looks_like_path("%ProgramFiles%\\x\\y.exe"))
+        self.assertFalse(self.apps.looks_like_path("msedge"))
+        self.assertFalse(self.apps.looks_like_path("microsoft-edge:"))
+
+    def test_browser_maps_to_edge(self):
+        label, targets = self.apps.lookup("浏览器")
+        self.assertEqual(label, "Edge")
+        self.assertIn("microsoft-edge:", targets)
+        self.assertIsNone(self.apps.lookup("打开 浏览器")[0])  # 「打开」前缀由 router 去掉
+
+    def test_whiteboard_maps_to_seewo(self):
+        self.assertEqual(self.apps.lookup("白板")[0], "希沃白板")
+        self.assertEqual(self.apps.lookup("希沃白板")[0], "希沃白板")
+        label, targets = self.apps.lookup("希沃白板")
+        self.assertTrue(any("EasiNote" in t for t in targets))
+
+    def test_user_override_wins(self):
+        table = self.apps.build_table({"白板": [r"D:\Seewo\EasiNote5\EasiNote5.exe"]})
+        label, targets = table[self.apps.norm("白板")]
+        self.assertEqual(targets, (r"D:\Seewo\EasiNote5\EasiNote5.exe",))
+
+    def test_launch_uses_first_available_path(self):
+        import tempfile
+
+        from unittest import mock
+
+        with tempfile.NamedTemporaryFile(suffix=".exe") as f:
+            with mock.patch.object(self.apps, "_start_path", return_value=True) as sp:
+                msg, ok = self.apps.launch("白板", {"白板": [f.name]}, plat="Windows")
+            self.assertTrue(ok)
+            self.assertTrue(msg.startswith("开了"))
+            sp.assert_called_once()
+
+    def test_launch_bare_target(self):
+        from unittest import mock
+
+        with mock.patch.object(self.apps, "_start_bare", return_value=True):
+            msg, ok = self.apps.launch("浏览器", {}, plat="Windows")
+        self.assertTrue(ok)
+        self.assertIn("Edge", msg)
+
+    def test_launch_missing(self):
+        from unittest import mock
+
+        with mock.patch.object(self.apps, "_start_bare", return_value=False):
+            msg, ok = self.apps.launch("某个不存在的软件", {}, plat="Windows")
+        self.assertFalse(ok)
+        self.assertIn("apps.json", msg)
+
+    def test_describe_lists_labels(self):
+        text = self.apps.describe({})
+        self.assertIn("Edge", text)
+        self.assertIn("希沃白板", text)
+
+
+class TestHud(unittest.TestCase):
+    def test_disabled_is_noop(self):
+        from voxance.hud import Hud
+
+        h = Hud(enabled=False)
+        h.start()
+        h.listen()
+        h.think()
+        h.done()
+        h.error()
+        h.hide()
+        h.stop()
+        self.assertIsNone(h._thread)
+
+
 if __name__ == "__main__":
     unittest.main()
