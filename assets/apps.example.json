@@ -1,0 +1,6 @@
+{
+  "_说明": "复制到 data/apps.json 后改。键是口头说法，值是候选路径/可执行名，按顺序尝试。",
+  "白板": ["D:\\Seewo\\EasiNote5\\EasiNote5.exe"],
+  "浏览器": ["microsoft-edge:", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"],
+  "我的工具": ["C:\\tools\\my-tool.exe", "mytool"]
+}
