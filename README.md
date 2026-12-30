@@ -1,6 +1,6 @@
 # voxance
 
-Windows 桌面语音助手。说一句「希沃希沃」（seewo seewo），然后用中文让它干活：点按钮、开应用、念文件、按快捷键、把话听写成文字。
+Windows 桌面语音助手。喊一声「希沃希沃」或「seewo seewo」（两种说法都认），然后用中文让它干活：点按钮、开应用、念文件、按快捷键、把话听写成文字。
 
 它把两个开源项目合成了一件东西：
 
@@ -58,15 +58,23 @@ data/
 - 识别：<https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models>
 - 唤醒：<https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models>（`kws-models` 下的 `sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01.tar.bz2`）
 
-唤醒词文件 `keywords.txt` 通常不用自己生成——仓库里的 `assets/keywords.txt` 已经算好了 `希沃希沃` 和 `希沃`，启动时会自动补进模型目录。想加别的词再跑：
+唤醒词文件 `keywords.txt` 通常不用自己生成——仓库里的 `assets/keywords.txt` 已经算好了「希沃希沃」「希沃」「seewoseewo」「seewo」四条，启动时按你配置的唤醒词自动补进模型目录。想加别的词再跑：
 
 ```powershell
-python scripts/make_keywords.py --phrase 希沃希沃 --phrase 希沃 --phrase 小希沃
+python scripts/make_keywords.py --phrase 希沃希沃 --phrase seewoseewo --phrase 小希沃
 ```
+
+中文和英文是**两条独立的关键词**，不是同一个词的两种写法：中文「希」的声母是 x（/ɕ/），英文 `see` 是 /s/，模型按拼音训练，所以分别写成 `x ī w ò x ī w ò` 和 `s ī w ò s ī w ò`。你说哪种就命中哪条，任一命中都算唤醒。英文拼写的归一化很宽松，`seewo seewo`、`seewo-seewo`、`seewoseewo` 都配同一个关键词。
 
 ⚠️ 这个模型包里有三套权重，`encoder/decoder/joiner-epoch-12-avg-2-*` 实测检测不到任何关键词，`*-epoch-99-avg-1-*` 才正常。代码已优先选 epoch-99；手动指定时别拿错。
 
-唤醒词可以给多个，`.env` 里逗号分隔：`VOXANCE_WAKE_PHRASE=希沃希沃,希沃`。
+唤醒词可以给多个，`.env` 里逗号分隔。默认这行是**中文和英文同时可用**：
+
+```ini
+VOXANCE_WAKE_PHRASE=希沃希沃,seewoseewo
+```
+
+只想用中文就写 `希沃希沃,希沃`，只想用英文就写 `seewoseewo`。英文那条如果实测不容易触发，把 `VOXANCE_WAKE_THRESHOLD` 降到 0.15~0.2 试试；误触太多再往回调。
 
 ### 跑起来
 
@@ -76,7 +84,7 @@ python -m voxance
 
 - `Ctrl+Alt+Space`：说话（说完自动断句）
 - `Ctrl+Alt+D`：听写（说完直接把文字打到光标处）
-- 开了 `VOXANCE_WAKE=on` 就直接喊「希沃希沃」
+- 开了 `VOXANCE_WAKE=on` 就直接喊「希沃希沃」或「seewo seewo」
 
 ---
 
