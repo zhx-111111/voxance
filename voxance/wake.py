@@ -4,8 +4,12 @@
 比对命中率很低，而且每次唤醒都要跑一整段 ASR。KWS 直接按音素匹配，
 3M 参数的小模型，常驻 CPU 占用很低，自定义唤醒词也无需重新训练。
 
-唤醒词支持多个（VOXANCE_WAKE_PHRASE 用逗号分隔），例如：
-    希沃希沃,希沃
+唤醒词支持多个（VOXANCE_WAKE_PHRASE 用逗号分隔），中文和英文拼写可以同时开：
+    希沃希沃,seewoseewo
+
+中文走官方 text2token（「希」= 声母 x），英文走脚本里的读音映射（see = /s/），
+两类各生成一条关键词，说哪种都能命中。英文写法会先归一化，
+seewo seewo / seewo-seewo / seewoseewo 都对应同一个 tag。
 
 keywords.txt 的获取顺序：
     1. 模型目录里已有就是用它
@@ -51,6 +55,17 @@ def _tag_of(line: str) -> str:
     return line.rsplit("@", 1)[-1].strip() if "@" in line else ""
 
 
+_LATIN_RE = re.compile(r"[A-Za-z0-9 _-]+")
+
+
+def _norm_tag(phrase: str) -> str:
+    """英文拼写归一化：seewo seewo / seewo-seewo / seewoseewo 都是 seewoseewo。"""
+    p = phrase.strip()
+    if _LATIN_RE.fullmatch(p):
+        return re.sub(r"[\s_-]+", "", p).lower()
+    return p
+
+
 class WakeListener:
     """监听唤醒词；命中时回调 on_wake()。"""
 
@@ -64,8 +79,10 @@ class WakeListener:
         score: float = 1.0,
     ) -> None:
         if isinstance(phrases, str):
-            phrases = [p for p in re.split(r"[，,;；|、\s]+", phrases) if p.strip()]
+            # 只按标点拆，不按空格——“seewo seewo” 是一个词
+            phrases = [p for p in re.split(r"[，,;；|、]+", phrases) if p.strip()]
         self.phrases = [p.strip() for p in phrases if p and p.strip()]
+        self.tags = [_norm_tag(p) for p in self.phrases]
         self.on_wake = on_wake
         self.model_dir = Path(model_dir)
         self.device = device
@@ -120,22 +137,22 @@ class WakeListener:
 
     def _existing(self) -> tuple[list[str], set[str]]:
         lines = _read_lines(self.keywords_path())
-        return lines, {_tag_of(ln) for ln in lines if _tag_of(ln)}
+        return lines, {_norm_tag(_tag_of(ln)) for ln in lines if _tag_of(ln)}
 
     def _ensure_keywords(self) -> bool:
         path = self.keywords_path()
         lines, have = self._existing()
-        missing = [p for p in self.phrases if p not in have]
+        missing = [t for t in self.tags if t not in have]
         if not missing:
             return True
 
         # 1) 用仓库自带的 keywords.txt 补齐（不需要联网、不需要额外 pip 包）
         for ln in _read_lines(BUNDLED):
-            tag = _tag_of(ln)
+            tag = _norm_tag(_tag_of(ln))
             if tag and tag in missing and tag not in have:
                 lines.append(ln)
                 have.add(tag)
-        missing = [p for p in self.phrases if p not in have]
+        missing = [t for t in self.tags if t not in have]
         if not missing:
             self._write_keywords(lines)
             log.info("已从 assets/keywords.txt 补齐唤醒词：%s", self.phrase)
@@ -156,7 +173,7 @@ class WakeListener:
             log.warning("生成唤醒词失败：%s", e)
 
         _, have2 = self._existing()
-        return all(p in have2 for p in self.phrases)
+        return all(t in have2 for t in self.tags)
 
     def _write_keywords(self, lines: list[str]) -> None:
         try:
