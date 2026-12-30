@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -110,7 +111,7 @@ class Config:
             asr_model=_str("VOXANCE_ASR_MODEL", "medium"),
             asr_device=os.environ.get("VOXANCE_INPUT_DEVICE", "").strip() or None,
             wake_enabled=_bool("VOXANCE_WAKE", False),
-            wake_phrase=_str("VOXANCE_WAKE_PHRASE", "豆包豆包" if lang == "zh" else "voxance"),
+            wake_phrase=_str("VOXANCE_WAKE_PHRASE", "希沃希沃" if lang == "zh" else "seewo seewo"),
             wake_dir=_str("VOXANCE_WAKE_DIR", "sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01"),
             wake_threshold=_float("VOXANCE_WAKE_THRESHOLD", 0.25),
             wake_score=_float("VOXANCE_WAKE_SCORE", 1.0),
@@ -126,6 +127,13 @@ class Config:
             marks_file=data_dir / "marks.json",
             aliases_file=data_dir / "aliases.json",
         )
+
+    @property
+    def wake_phrase_list(self) -> list[str]:
+        """VOXANCE_WAKE_PHRASE 可以用逗号/分号/竖线分隔多个唤醒词。"""
+        parts = re.split(r"[，,;；|、]+", self.wake_phrase)
+        out = [p.strip() for p in parts if p.strip()]
+        return out or [self.wake_phrase.strip()]
 
     def resolve_wake_dir(self) -> Path:
         p = Path(self.wake_dir).expanduser()
