@@ -162,6 +162,13 @@ def match(text: str) -> tuple[CommandDef, int] | None:
         if cmd.repeatable:
             return cmd, n
         return cmd, 1
+
+    # 没有量词、但句尾带个数字：「点击 3」-> 点击一次
+    m = re.search(r"[\s]?(\d+|[一二两三四五六七八九十])$", t)
+    if m:
+        bare = t[: m.start()].strip()
+        if bare in _ALIASES:
+            return _ALIASES[bare], 1
     return None
 
 

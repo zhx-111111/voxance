@@ -113,6 +113,10 @@ def postprocess(text: str, punctuation: bool = True) -> str:
     for piece in pieces:
         if piece == "":
             continue
+        if not piece.strip():
+            # 纯空白不参与修饰词消费，保持当前状态
+            out.append(piece)
+            continue
         if piece in MODIFIERS:
             kind = MODIFIERS[piece]
             # 同名再说一次 = 关闭
