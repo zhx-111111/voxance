@@ -90,6 +90,11 @@ class Config:
     marks_file: Path
     aliases_file: Path
 
+    # ---- 屏幕提示 / 应用别名 ----
+    hud_enabled: bool        # 屏幕底部动画条（不出声）
+    startup_say: bool        # 启动时是否用 TTS 应一声，默认关
+    apps_file: Path          # 自定义「打开 X」映射
+
     @property
     def llm_enabled(self) -> bool:
         return bool(self.api_key)
@@ -127,6 +132,9 @@ class Config:
             data_dir=data_dir,
             marks_file=data_dir / "marks.json",
             aliases_file=data_dir / "aliases.json",
+            hud_enabled=_bool("VOXANCE_HUD", True),
+            startup_say=_bool("VOXANCE_START_SAY", False),
+            apps_file=data_dir / "apps.json",
         )
 
     @property

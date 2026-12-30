@@ -16,10 +16,11 @@ import time
 
 import numpy as np
 
-from . import tools
+from . import apps, tools
 from .audio import Recorder, Transcriber, log_audio_devices, resolve_input_device
 from .config import Config
 from .dictation import AliasTable, is_stop, postprocess
+from .hud import Hud
 from .llm import LLM
 from .router import Router
 from .speech import Speaker
@@ -63,6 +64,9 @@ class VoxanceApp:
                 threshold=cfg.wake_threshold, score=cfg.wake_score,
             )
 
+        apps.install_user(cfg.apps_file)
+        self.hud = Hud(cfg.hud_enabled, level_fn=self._mic_level)
+
         self._busy = threading.Lock()
         self._dictating = False
         self._running = True
@@ -70,6 +74,13 @@ class VoxanceApp:
         log.info("输入：%s（%s）", dev_name, dev)
 
     # ================================================================ 生命周期
+
+    def _mic_level(self) -> float:
+        """给动画条用的音量，0~1。"""
+        try:
+            return min(1.0, max(0.0, float(self.recorder.level)) * 8.0)
+        except Exception:
+            return 0.0
 
     def run(self) -> None:
         log_audio_devices()
@@ -83,7 +94,11 @@ class VoxanceApp:
             log.info("唤醒词关闭，用热键 %s", self.cfg.hotkey)
 
         self._start_hotkeys()
-        self.speaker.say("我在。" if self.cfg.language == "zh" else "Ready.")
+        self.hud.start()
+        if self.cfg.startup_say:
+            self.speaker.say("我在。" if self.cfg.language == "zh" else "Ready.")
+        else:
+            log.info("待命：喊唤醒词或按热键，屏幕底部会出提示条（不出声）")
 
         try:
             while self._running:
@@ -100,7 +115,7 @@ class VoxanceApp:
                 self.wake.stop()
         except Exception:
             pass
-        for fn in (self.speaker.stop, self.recorder.stop):
+        for fn in (self.hud.stop, self.speaker.stop, self.recorder.stop):
             try:
                 fn()
             except Exception:
@@ -189,15 +204,20 @@ class VoxanceApp:
         return audio
 
     def _listen_and_handle(self) -> None:
+        self.hud.listen()
         audio = self._capture()
         if audio is None:
+            self.hud.hide()
             return
+        self.hud.think()
         text = self.transcriber.transcribe(audio)
         if not text:
+            self.hud.error()
             self._say("没听清。")
             return
         log.info("识别：%s", text)
         self.handle_text(self.aliases.apply(text))
+        self.hud.done()
 
     def handle_text(self, text: str) -> None:
         intent = self.router.route(text)
@@ -205,7 +225,6 @@ class VoxanceApp:
 
         try:
             if intent.kind == "llm":
-                self._say("想一下。")
                 reply = self.llm.handle(intent.data)
                 self._last_reply = reply
                 self._say(reply)
@@ -296,8 +315,15 @@ class VoxanceApp:
         self._say(("标记有：" + "、".join(names[:8])) if names else "还没有标记。")
 
     def _do_open(self, name: str) -> None:
-        tools.call("open_app", {"name": name})
-        self._say("开了。")
+        """「打开浏览器」-> Edge，「打开白板」-> 希沃白板，映射见 apps.py。"""
+        msg, ok = apps.launch(name)
+        if ok:
+            log.info(msg)
+            self.hud.done()
+        else:
+            log.warning(msg)
+            self.hud.error()
+            self._say(msg)
 
     def _do_search(self, q: str) -> None:
         import urllib.parse
@@ -385,6 +411,7 @@ class VoxanceApp:
 
     def _dictation_loop(self) -> None:
         while self._dictating and self._running:
+            self.hud.listen()
             audio = self._capture("[dictation]")
             if audio is None:
                 continue
@@ -397,6 +424,7 @@ class VoxanceApp:
             text = postprocess(self.aliases.apply(raw))
             if not text:
                 continue
+            self.hud.done()
             log.info("上屏：%s", text)
             suffix = "" if _ends_cjk(text) else " "
             tools.call("type_text", {"text": text + suffix})
