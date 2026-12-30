@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "voxance"
+version = "0.1.0"
+description = "Windows 桌面语音助手：唤醒词 + 中文识别 + 网格点选 + OpenAI 兼容大模型"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "GPL-3.0-only" }
+authors = [{ name = "voxance contributors" }]
+dependencies = [
+    "openai>=1.40.0",
+    "numpy>=1.24",
+    "sounddevice>=0.4.6",
+    "sherpa-onnx>=1.10.0",
+    "faster-whisper>=1.0.0",
+    "pyautogui>=0.9.54",
+    "pygetwindow>=0.0.9",
+    "mss>=9.0.1",
+    "Pillow>=10.0.0",
+    "pyperclip>=1.8.2",
+    "pynput>=1.7.6",
+    "pyttsx3>=2.90",
+    "pywin32>=306; sys_platform == 'win32'",
+]
+
+[project.scripts]
+voxance = "voxance.app:main"
+
+[tool.setuptools]
+packages = ["voxance"]

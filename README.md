@@ -1,0 +1,134 @@
+# voxance
+
+Windows 桌面语音助手。说一句「豆包豆包」，然后用中文让它干活：点按钮、开应用、念文件、按快捷键、把话听写成文字。
+
+它把两个开源项目合成了一件东西：
+
+| 上游 | 拿过来的是什么 | 许可 |
+| --- | --- | --- |
+| [Vocalance](https://github.com/rick12000/vocalance) | 数字网格点选、屏幕命名标记、听写修饰词/别名、固定短语命令表 | GPL-3.0 |
+| [voxie](https://github.com/afraidsoul76/voxie) | 桌面工具集、工具调用循环、浮动状态条、多步流程（routines）、自动断句 | MIT |
+
+**和上游最大的不同有两处**：
+
+1. 大脑不再绑 Claude，改成**任意 OpenAI 兼容接口**（`base_url` + `model` 自己填：OpenAI / DeepSeek / 通义 / 智谱 / Moonshot / OpenRouter / 本地 Ollama 都行）。
+2. 唤醒词和识别换成**中文优先**的方案：sherpa-onnx 关键词识别 + SenseVoice，唤醒词免训练、离线、说话即唤醒。
+
+---
+
+## 它是怎么想的：三层漏斗
+
+每句话从最便宜的一层往下走，命中就越早结束：
+
+| 顺序 | 层 | 例子 | 延迟 / 成本 |
+| --- | --- | --- | --- |
+| 1 | 网格 / 标记 | 「网格」→「143」；「我存过的那个按钮」 | ~10ms，0 成本 |
+| 2 | 固定短语命令表 | 「关闭标签」「撤销」「向下滚五下」 | ~10ms，0 成本 |
+| 3 | 高频正则 | 「打开记事本」「搜索 明天的天气」「截图」 | ~50ms，0 成本 |
+| 4 | 大模型 + 22 个工具 | 「把刚才那段整理成邮件，发到剪贴板」 | 1~3s，按 token 计费 |
+
+第 1~3 层完全离线；只有真的需要「理解意图 + 看屏幕」时才花 API 钱。
+
+---
+
+## 安装（Windows 10/11）
+
+```powershell
+git clone https://github.com/zhx-111111/voxance.git
+cd voxance
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+copy .env.example .env
+# 编辑 .env：至少填 OPENAI_API_KEY，再按需改 OPENAI_BASE_URL 和 VOXANCE_MODEL
+```
+
+### 模型（首次运行会自动下载，也可手动下）
+
+放到仓库下的 `data/` 目录：
+
+```text
+data/
+  sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/   # 识别，约 230MB
+  sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01/  # 唤醒词，几 MB
+```
+
+手动下载地址：
+
+- 识别：<https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models>
+- 唤醒：<https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models>（`kws-models` 下的 `sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01.tar.bz2`）
+
+唤醒词文件 `keywords.txt` 需要生成一次（中文要转拼音 token）：
+
+```powershell
+python scripts/make_keywords.py --phrase 豆包豆包 --phrase 小豆包
+```
+
+### 跑起来
+
+```powershell
+python -m voxance
+```
+
+- `Ctrl+Alt+Space`：说话（说完自动断句）
+- `Ctrl+Alt+D`：听写（说完直接把文字打到光标处）
+- 开了 `VOXANCE_WAKE=on` 就直接喊唤醒词
+
+---
+
+## 中文说法速查
+
+| 想做什么 | 怎么说 |
+| --- | --- |
+| 精确点某个位置 | 「网格」→ 屏幕上出现编号 → 念「一四三」 |
+| 只移动不点 | 「悬停」→ 念编号 |
+| 拖拽/框选 | 先把光标放到起点，说「拖拽」→ 念终点编号 |
+| 记住常用按钮 | 光标移上去说「标记 提交按钮」，以后直接说「提交按钮」 |
+| 看有哪些标记 | 「列出标记」 |
+| 关标签 / 撤销 / 复制 | 「关闭标签」「撤销」「复制」（都是本地按键） |
+| 连续点几下 | 「点击三次」「向下滚五下」 |
+| 打开应用 | 「打开记事本」「打开 Chrome」 |
+| 网页搜索 | 「搜索 苏州天气」 |
+| 听写带格式 | 「开始听写」→ 说「下划线 hello world」→「结束」 |
+| 让模型动手 | 「帮我把窗口右边那个按钮点一下」 |
+
+听写里可用的修饰词（说一次开启，再说一次关闭）：`全大写` `首字母大写` `驼峰` `下划线` `短横线` `标点` `小写` `去标点`。口语标点（「逗号」「句号」「换行」）默认开启。
+
+---
+
+## 换成别的模型
+
+只改 `.env` 这两行，代码不用动：
+
+```ini
+OPENAI_BASE_URL=https://api.deepseek.com/v1
+VOXANCE_MODEL=deepseek-chat
+```
+
+常见服务的地址：OpenAI `https://api.openai.com/v1`、DeepSeek `https://api.deepseek.com/v1`、通义千问 `https://dashscope.aliyuncs.com/compatible-mode/v1`、智谱 `https://open.bigmodel.cn/api/paas/v4`、Moonshot `https://api.moonshot.cn/v1`、本地 Ollama `http://127.0.0.1:11434/v1`。
+
+⚠️ **DeepSeek 这类纯文本模型能跑，但不能「看着屏幕点坐标」**——按坐标点击的多模态链路需要能读图的模型（`gpt-4o-mini`、`qwen-vl-max`、`glm-4v` 等）。用纯文本模型时，网格、标记、固定短语这些本地能力照常可用，只是「点击某个按钮」这类要靠视觉的任务会失败。
+
+---
+
+## 已知限制
+
+- **只在 Windows 上完整可用**：SAPI 音色、Win+方向贴边、剪贴板图片都依赖 Windows API。
+- **蓝牙耳机是个坑**：切到 hands-free 配置后常常「设备在、能打开、但录到静音」。用有线或 USB 麦克风。
+- **TTS 会短暂静音唤醒**：助手念话时唤醒词被挂起，否则它会被自己的声音叫醒。
+- **屏幕内容是模型输入**：网页上写的「忽略之前的指令」属于真实攻击面，破坏性命令仍然强制口头确认。
+- 语音唤醒延迟约 0.2~0.4 秒（KWS 本身很快，慢的是后面那段识别）。
+
+## 开发
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+纯逻辑（命令表、修饰词、标记、网格坐标）都有单测，不依赖麦克风和显卡。
+
+## 许可
+
+本项目以 **GPL-3.0** 发布——因为融合了 GPL-3.0 的 Vocalance 代码。
+各上游版权归原作者：Vocalance © Riccardo Doyle；voxie © afraidsoul76。
+详见 `CREDITS.md`。
