@@ -1,0 +1,132 @@
+"""配置：全部来自环境变量或仓库根目录的 .env。
+
+设计原则：任何一项缺失都不要直接崩，尽量降级运行——
+没有 API Key 时本地命令层照常工作，只是不能走大模型。
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def load_dotenv(path: Path = ROOT / ".env") -> None:
+    """极简 .env 载入：不覆盖已存在的环境变量。"""
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        k, _, v = s.partition("=")
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+def _bool(name: str, default: bool = False) -> bool:
+    v = os.environ.get(name, "").strip().lower()
+    if not v:
+        return default
+    return v in ("1", "on", "true", "yes", "y")
+
+
+def _int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, "").strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def _float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, "").strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def _str(name: str, default: str = "") -> str:
+    return os.environ.get(name, "").strip() or default
+
+
+@dataclass(frozen=True)
+class Config:
+    # ---- LLM：OpenAI 兼容接口 ----
+    api_key: str
+    base_url: str
+    model: str
+    max_tokens: int
+    temperature: float
+
+    # ---- 语言 ----
+    language: str          # zh / en，影响系统提示词与语音
+    tts_voice: str         # SAPI 音色关键字，如 "Huihui"/"Xiaoxiao"
+
+    # ---- 识别 ----
+    asr_engine: str        # sensevoice / paraformer / whisper
+    asr_model: str         # whisper 尺寸，或 sherpa 模型目录名
+    asr_device: str | None
+
+    # ---- 唤醒 ----
+    wake_enabled: bool
+    wake_phrase: str
+    wake_dir: str          # KWS 模型目录（相对 data/ 或绝对路径）
+    wake_threshold: float
+    wake_score: float
+
+    # ---- 交互 ----
+    hotkey: str
+    dictate_hotkey: str
+    auto_send: bool
+    silence_hold: float
+    tts_enabled: bool
+    voice_rate: int
+    stop_phrase: str
+
+    # ---- 网格 / 标记 ----
+    grid_cells: int
+    data_dir: Path
+    marks_file: Path
+    aliases_file: Path
+
+    @property
+    def llm_enabled(self) -> bool:
+        return bool(self.api_key)
+
+    @classmethod
+    def from_env(cls) -> "Config":
+        load_dotenv()
+        data_dir = Path(_str("VOXANCE_DATA_DIR", str(ROOT / "data"))).expanduser()
+        lang = _str("VOXANCE_LANGUAGE", "zh").lower()
+        return cls(
+            api_key=_str("OPENAI_API_KEY") or _str("VOXANCE_API_KEY"),
+            base_url=_str("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+            model=_str("VOXANCE_MODEL", "gpt-4o-mini"),
+            max_tokens=_int("VOXANCE_MAX_TOKENS", 1024),
+            temperature=_float("VOXANCE_TEMPERATURE", 0.2),
+            language=lang,
+            tts_voice=_str("VOXANCE_TTS_VOICE", "Huihui" if lang == "zh" else "Zira"),
+            asr_engine=_str("VOXANCE_ASR", "sensevoice").lower(),
+            asr_model=_str("VOXANCE_ASR_MODEL", "medium"),
+            asr_device=os.environ.get("VOXANCE_INPUT_DEVICE", "").strip() or None,
+            wake_enabled=_bool("VOXANCE_WAKE", False),
+            wake_phrase=_str("VOXANCE_WAKE_PHRASE", "豆包豆包" if lang == "zh" else "voxance"),
+            wake_dir=_str("VOXANCE_WAKE_DIR", "sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01"),
+            wake_threshold=_float("VOXANCE_WAKE_THRESHOLD", 0.25),
+            wake_score=_float("VOXANCE_WAKE_SCORE", 1.0),
+            hotkey=_str("VOXANCE_HOTKEY", "<ctrl>+<alt>+<space>"),
+            dictate_hotkey=_str("VOXANCE_DICTATE_HOTKEY", "<ctrl>+<alt>+d"),
+            auto_send=_bool("VOXANCE_AUTO_SEND", True),
+            silence_hold=_float("VOXANCE_SILENCE_HOLD", 1.3),
+            tts_enabled=_bool("VOXANCE_TTS", True),
+            voice_rate=_int("VOXANCE_VOICE_RATE", 200),
+            stop_phrase=_str("VOXANCE_STOP_PHRASE", "结束" if lang == "zh" else "amber"),
+            grid_cells=_int("VOXANCE_GRID_CELLS", 500),
+            data_dir=data_dir,
+            marks_file=data_dir / "marks.json",
+            aliases_file=data_dir / "aliases.json",
+        )
+
+    def resolve_wake_dir(self) -> Path:
+        p = Path(self.wake_dir).expanduser()
+        return p if p.is_absolute() else self.data_dir / p
