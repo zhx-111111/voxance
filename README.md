@@ -1,6 +1,6 @@
 # voxance
 
-Windows 桌面语音助手。说一句「豆包豆包」，然后用中文让它干活：点按钮、开应用、念文件、按快捷键、把话听写成文字。
+Windows 桌面语音助手。说一句「希沃希沃」（seewo seewo），然后用中文让它干活：点按钮、开应用、念文件、按快捷键、把话听写成文字。
 
 它把两个开源项目合成了一件东西：
 
@@ -16,7 +16,7 @@ Windows 桌面语音助手。说一句「豆包豆包」，然后用中文让它
 
 ---
 
-## 它是怎么想的：三层漏斗
+## 它是怎么想的：四层漏斗
 
 每句话从最便宜的一层往下走，命中就越早结束：
 
@@ -58,11 +58,15 @@ data/
 - 识别：<https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models>
 - 唤醒：<https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models>（`kws-models` 下的 `sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01.tar.bz2`）
 
-唤醒词文件 `keywords.txt` 需要生成一次（中文要转拼音 token）：
+唤醒词文件 `keywords.txt` 通常不用自己生成——仓库里的 `assets/keywords.txt` 已经算好了 `希沃希沃` 和 `希沃`，启动时会自动补进模型目录。想加别的词再跑：
 
 ```powershell
-python scripts/make_keywords.py --phrase 豆包豆包 --phrase 小豆包
+python scripts/make_keywords.py --phrase 希沃希沃 --phrase 希沃 --phrase 小希沃
 ```
+
+⚠️ 这个模型包里有三套权重，`encoder/decoder/joiner-epoch-12-avg-2-*` 实测检测不到任何关键词，`*-epoch-99-avg-1-*` 才正常。代码已优先选 epoch-99；手动指定时别拿错。
+
+唤醒词可以给多个，`.env` 里逗号分隔：`VOXANCE_WAKE_PHRASE=希沃希沃,希沃`。
 
 ### 跑起来
 
@@ -72,7 +76,7 @@ python -m voxance
 
 - `Ctrl+Alt+Space`：说话（说完自动断句）
 - `Ctrl+Alt+D`：听写（说完直接把文字打到光标处）
-- 开了 `VOXANCE_WAKE=on` 就直接喊唤醒词
+- 开了 `VOXANCE_WAKE=on` 就直接喊「希沃希沃」
 
 ---
 
@@ -118,6 +122,7 @@ VOXANCE_MODEL=deepseek-chat
 - **TTS 会短暂静音唤醒**：助手念话时唤醒词被挂起，否则它会被自己的声音叫醒。
 - **屏幕内容是模型输入**：网页上写的「忽略之前的指令」属于真实攻击面，破坏性命令仍然强制口头确认。
 - 语音唤醒延迟约 0.2~0.4 秒（KWS 本身很快，慢的是后面那段识别）。
+- 唤醒词不该掉以轻心：3 个以上音节的词才稳，别用「你好」「电脑」这类满教室都是的词；坐教室一小时误触仍然为 0 时才算调好，不然后就把 `VOXANCE_WAKE_THRESHOLD` 从 0.25 往上调到 0.35~0.45。
 
 ## 开发
 
