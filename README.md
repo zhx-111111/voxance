@@ -59,7 +59,7 @@ data/
 - 识别：<https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models>
 - 唤醒：<https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models>（`kws-models` 下的 `sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01.tar.bz2`）
 
-唤醒词文件 `keywords.txt` 通常不用自己生成——仓库里的 `assets/keywords.txt` 已经算好了「希沃希沃」「希沃」「seewoseewo」「seewo」四条，启动时按你配置的唤醒词自动补进模型目录。想加别的词再跑：
+唤醒词文件 `keywords.txt` 通常不用自己生成——仓库里的 `assets/keywords.txt` 只有两条：「希沃希沃」和「seewoseewo」，正好对应默认配置，启动时自动补进模型目录。单个的「希沃」「seewo」故意不放：两个音节在教室里太容易误触。想加别的词再跑：
 
 ```powershell
 python scripts/make_keywords.py --phrase 希沃希沃 --phrase seewoseewo --phrase 小希沃
@@ -75,7 +75,7 @@ python scripts/make_keywords.py --phrase 希沃希沃 --phrase seewoseewo --phra
 VOXANCE_WAKE_PHRASE=希沃希沃,seewoseewo
 ```
 
-只想用中文就写 `希沃希沃,希沃`，只想用英文就写 `seewoseewo`。英文那条如果实测不容易触发，把 `VOXANCE_WAKE_THRESHOLD` 降到 0.15~0.2 试试；误触太多再往回调。
+只想用中文就写 `希沃希沃`，只想用英文就写 `seewoseewo`（英文也认 `seewo seewo`、`seewo-seewo` 这种写法）。英文那条如果实测不容易触发，把 `VOXANCE_WAKE_THRESHOLD` 降到 0.15~0.2 试试；误触太多再往回调。
 
 ### 跑起来
 
