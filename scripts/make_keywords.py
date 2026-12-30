@@ -1,15 +1,16 @@
 """把中文唤醒词转成 sherpa-onnx 需要的音素 token。
 
-KWS 不靠文本比对，而是靠拼音音素序列匹配。所以「豆包豆包」必须先转成
+KWS 不靠文本比对，而是靠拼音音素序列匹配。所以「希沃希沃」必须先转成
 keywords.txt 里的一行，形如：
 
-    d ou4 b ao1 d ou4 b ao1 @豆包豆包
+    x ī w ò x ī w ò @希沃希沃
 
 这里优先调 sherpa-onnx-cli text2token；本机没装命令行工具就提示手动命令。
+仓库里的 assets/keywords.txt 已经预生成了希沃希沃和希沃，能直接用。
 
 用法：
-    python scripts/make_keywords.py --phrase 豆包豆包 --phrase 小豆包
-    python scripts/make_keywords.py --phrase 豆包豆包 --model-dir data/sherpa-onnx-kws-...
+    python scripts/make_keywords.py --phrase 希沃希沃 --phrase 希沃
+    python scripts/make_keywords.py --phrase 希沃希沃 --model-dir data/sherpa-onnx-kws-...
 """
 from __future__ import annotations
 
