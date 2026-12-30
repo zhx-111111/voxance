@@ -59,7 +59,7 @@ data/
 - 识别：<https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models>
 - 唤醒：<https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models>（`kws-models` 下的 `sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01.tar.bz2`）
 
-唤醒词文件 `keywords.txt` 通常不用自己生成——仓库里的 `assets/keywords.txt` 已经算好了「希沃希沃」「希沃」「seewoseewo」三条，启动时按你配置的唤醒词自动补进模型目录。想加别的词再跑：
+唤醒词文件 `keywords.txt` 通常不用自己生成——仓库里的 `assets/keywords.txt` 已经算好了「希沃希沃」「希沃」「seewoseewo」「seewo」四条，启动时按你配置的唤醒词自动补进模型目录。想加别的词再跑：
 
 ```powershell
 python scripts/make_keywords.py --phrase 希沃希沃 --phrase seewoseewo --phrase 小希沃

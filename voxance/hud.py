@@ -8,6 +8,7 @@
   * tkinter 必须在自己的线程里 mainloop，所以状态通过队列送进去，不能在别的线程碰控件
   * Windows 上用 -transparentcolor 把圆角外的区域抠成透明；别的系统上退化成实心矩形
   * 窗口 overrideredirect + topmost，不抢焦点，点到也就点到了，不影响你正在干的事
+  * 字体按本机可用性挑（雅黑→苹方→Noto CJK），否则 tk 会给中文字画出豆腐块
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ from typing import Callable
 log = logging.getLogger("voxance.hud")
 
 KEY = "#010203"          # 透明色键（Windows）
-W, H = 276, 84
+W, H = 276, 90
 MARGIN_BOTTOM = 120
 CARD = "#0b1220"
 STROKE = "#39d0ff"
@@ -119,6 +120,22 @@ class Hud:
                            bg=KEY if platform.system() == "Windows" else CARD)
         canvas.pack()
 
+        def font(size: int, bold: bool = False):
+            """挑一个本机真有的中文字体，否则 tk 会给汉字画豆腐块。"""
+            import tkinter.font as tkfont
+
+            try:
+                have = set(tkfont.families(root))
+            except Exception:
+                have = set()
+            for name in ("Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC",
+                         "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans CJK TC",
+                         "Noto Serif CJK SC", "Source Han Sans SC", "WenQuanYi Micro Hei",
+                         "SimHei"):
+                if name in have:
+                    return (name, size, "bold") if bold else (name, size)
+            return ("TkDefaultFont", size, "bold") if bold else ("TkDefaultFont", size)
+
         st = {"state": "hide", "t0": 0.0, "alpha": 0.94, "fading": False}
 
         def show() -> None:
@@ -153,8 +170,9 @@ class Hud:
             canvas.delete("all")
             state = st["state"]
             pulse = 0.5 + 0.5 * math.sin(now * 3.2)
+            edge = {"listen": STROKE, "think": THINK, "done": DONE, "error": ERR}.get(state, STROKE)
 
-            round_rect(2, 2, W - 2, H - 2, 24, fill=CARD, outline=STROKE,
+            round_rect(2, 2, W - 2, H - 2, 26, fill=CARD, outline=edge,
                        width=1 + 2 * pulse if state == "listen" else 1)
 
             if state == "listen":
@@ -163,7 +181,7 @@ class Hud:
                 except Exception:
                     lvl = 0.0
                 n = 7
-                cx, cy = W / 2, H / 2 + 4
+                cx, cy = W / 2, H / 2 + 8
                 gap = 15
                 for i in range(n):
                     wob = 0.5 + 0.5 * math.sin(now * 6.0 - i * 0.7)
@@ -171,34 +189,29 @@ class Hud:
                     xx = cx + (i - (n - 1) / 2) * gap
                     canvas.create_line(xx, cy - h / 2, xx, cy + h / 2,
                                        fill=STROKE, width=6, capstyle="round")
-                canvas.create_text(W / 2, 18, text="在听", fill=TEXT,
-                                   font=("Microsoft YaHei", 10))
+                canvas.create_text(W / 2, 20, text="在听", fill=TEXT, font=font(11))
 
             elif state == "think":
-                canvas.create_text(W / 2, 20, text="在处理", fill=THINK,
-                                   font=("Microsoft YaHei", 10))
+                canvas.create_text(W / 2, 21, text="在处理", fill=THINK, font=font(11))
                 for i in range(3):
                     bump = max(0.0, math.sin(now * 5.0 - i * 0.9))
                     r = 5 + 4 * bump
-                    canvas.create_oval(W / 2 + (i - 1) * 26 - r, H / 2 + 12 - r,
-                                       W / 2 + (i - 1) * 26 + r, H / 2 + 12 + r,
+                    canvas.create_oval(W / 2 + (i - 1) * 26 - r, H / 2 + 16 - r,
+                                       W / 2 + (i - 1) * 26 + r, H / 2 + 16 + r,
                                        fill=THINK, outline="")
 
             elif state == "done":
-                canvas.create_line(W / 2 - 12, H / 2 + 4, W / 2 - 3, H / 2 + 13,
+                canvas.create_line(W / 2 - 12, H / 2 + 6, W / 2 - 3, H / 2 + 15,
                                    fill=DONE, width=5, capstyle="round")
-                canvas.create_line(W / 2 - 3, H / 2 + 13, W / 2 + 14, H / 2 - 8,
+                canvas.create_line(W / 2 - 3, H / 2 + 15, W / 2 + 14, H / 2 - 6,
                                    fill=DONE, width=5, capstyle="round")
-                canvas.create_text(W / 2, 20, text="好了", fill=DONE,
-                                   font=("Microsoft YaHei", 10))
+                canvas.create_text(W / 2, 21, text="好了", fill=DONE, font=font(11))
 
             elif state == "error":
-                canvas.create_oval(W / 2 - 13, H / 2 - 8, W / 2 + 13, H / 2 + 18,
+                canvas.create_oval(W / 2 - 13, H / 2 - 4, W / 2 + 13, H / 2 + 22,
                                    outline=ERR, width=3)
-                canvas.create_text(W / 2, H / 2 + 5, text="!", fill=ERR,
-                                   font=("Microsoft YaHei", 14, "bold"))
-                canvas.create_text(W / 2, 20, text="出错了", fill=ERR,
-                                   font=("Microsoft YaHei", 10))
+                canvas.create_text(W / 2, H / 2 + 10, text="!", fill=ERR, font=font(14, bold=True))
+                canvas.create_text(W / 2, 21, text="出错了", fill=ERR, font=font(11))
 
         def tick() -> None:
             try:
