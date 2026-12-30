@@ -4,18 +4,25 @@
 比对命中率很低，而且每次唤醒都要跑一整段 ASR。KWS 直接按音素匹配，
 3M 参数的小模型，常驻 CPU 占用很低，自定义唤醒词也无需重新训练。
 
-唤醒词写在 keywords.txt 里，生成方式见 scripts/make_keywords.py。
+唤醒词支持多个（VOXANCE_WAKE_PHRASE 用逗号分隔），例如：
+    希沃希沃,希沃
+
+keywords.txt 的获取顺序：
+    1. 模型目录里已有就是用它
+    2. 缺的话先用仓库自带的 assets/keywords.txt 补齐（离线、免装包）
+    3. 还不够才调 scripts/make_keywords.py 现场转拼音
 """
 from __future__ import annotations
 
 import logging
 import queue
+import re
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 import numpy as np
 import sounddevice as sd
@@ -25,20 +32,40 @@ log = logging.getLogger("voxance.wake")
 SAMPLE_RATE = 16000
 BLOCK = 1600  # 0.1s
 
+BUNDLED = Path(__file__).resolve().parent.parent / "assets" / "keywords.txt"
+
+
+def _read_lines(path: Path) -> list[str]:
+    if not path.exists():
+        return []
+    out: list[str] = []
+    for ln in path.read_text(encoding="utf-8").splitlines():
+        ln = ln.strip()
+        if ln and not ln.startswith("#"):
+            out.append(ln)
+    return out
+
+
+def _tag_of(line: str) -> str:
+    """从 `x ī w ò @希沃希沃` 里取出 `希沃希沃`。"""
+    return line.rsplit("@", 1)[-1].strip() if "@" in line else ""
+
 
 class WakeListener:
     """监听唤醒词；命中时回调 on_wake()。"""
 
     def __init__(
         self,
-        phrase: str,
+        phrases: Iterable[str] | str,
         on_wake: Callable[[], None],
         model_dir: Path,
         device: int | None = None,
         threshold: float = 0.25,
         score: float = 1.0,
     ) -> None:
-        self.phrase = phrase
+        if isinstance(phrases, str):
+            phrases = [p for p in re.split(r"[，,;；|、\s]+", phrases) if p.strip()]
+        self.phrases = [p.strip() for p in phrases if p and p.strip()]
         self.on_wake = on_wake
         self.model_dir = Path(model_dir)
         self.device = device
@@ -53,6 +80,10 @@ class WakeListener:
         self._muted = threading.Event()   # TTS 播放期间静音，避免自己叫醒自己
         self._q: queue.Queue[np.ndarray] = queue.Queue()
         self._last_fire = 0.0
+
+    @property
+    def phrase(self) -> str:
+        return "、".join(self.phrases)
 
     # ---------------- 生命周期 ----------------
 
@@ -82,27 +113,59 @@ class WakeListener:
         else:
             self._muted.clear()
 
-    # ---------------- 内部 ----------------
+    # ---------------- keywords.txt ----------------
 
     def keywords_path(self) -> Path:
         return self.model_dir / "keywords.txt"
 
+    def _existing(self) -> tuple[list[str], set[str]]:
+        lines = _read_lines(self.keywords_path())
+        return lines, {_tag_of(ln) for ln in lines if _tag_of(ln)}
+
     def _ensure_keywords(self) -> bool:
-        if self.keywords_path().exists():
+        path = self.keywords_path()
+        lines, have = self._existing()
+        missing = [p for p in self.phrases if p not in have]
+        if not missing:
             return True
-        log.info("keywords.txt 缺失，尝试用 sherpa-onnx-cli 生成…")
+
+        # 1) 用仓库自带的 keywords.txt 补齐（不需要联网、不需要额外 pip 包）
+        for ln in _read_lines(BUNDLED):
+            tag = _tag_of(ln)
+            if tag and tag in missing and tag not in have:
+                lines.append(ln)
+                have.add(tag)
+        missing = [p for p in self.phrases if p not in have]
+        if not missing:
+            self._write_keywords(lines)
+            log.info("已从 assets/keywords.txt 补齐唤醒词：%s", self.phrase)
+            return True
+
+        # 2) 现场转拼音
+        log.info("keywords.txt 缺 %s，尝试用 sherpa-onnx-cli 生成…", "、".join(missing))
         script = Path(__file__).resolve().parent.parent / "scripts" / "make_keywords.py"
+        args = [sys.executable, str(script)]
+        for p in self.phrases:
+            args += ["--phrase", p]
+        args += ["--model-dir", str(self.model_dir)]
         try:
-            res = subprocess.run(
-                [sys.executable, str(script), "--phrase", self.phrase,
-                 "--model-dir", str(self.model_dir)],
-                capture_output=True, text=True, timeout=120,
-            )
+            res = subprocess.run(args, capture_output=True, text=True, timeout=180)
             if res.returncode != 0:
                 log.warning("生成唤醒词失败：%s", (res.stderr or res.stdout).strip()[:300])
         except Exception as e:
             log.warning("生成唤醒词失败：%s", e)
-        return self.keywords_path().exists()
+
+        _, have2 = self._existing()
+        return all(p in have2 for p in self.phrases)
+
+    def _write_keywords(self, lines: list[str]) -> None:
+        try:
+            self.model_dir.mkdir(parents=True, exist_ok=True)
+            self.keywords_path().write_text("\n".join(lines) + "\n", encoding="utf-8")
+        except Exception as e:
+            log.warning("写 keywords.txt 失败：%s", e)
+
+    # ---------------- 模型 ----------------
 
     def _ensure_kws(self):
         if self._kws is not None:
@@ -114,7 +177,7 @@ class WakeListener:
         if not self._ensure_keywords():
             raise RuntimeError(
                 f"缺少 {self.keywords_path()}；请先运行 "
-                f"python scripts/make_keywords.py --phrase {self.phrase} "
+                f"python scripts/make_keywords.py --phrase {' --phrase '.join(self.phrases)} "
                 f"--model-dir {self.model_dir}"
             )
 
@@ -127,9 +190,20 @@ class WakeListener:
 
         self._kws = sherpa_onnx.KeywordSpotter(
             tokens=pick("tokens.txt"),
-            encoder=pick("encoder.onnx", "encoder-epoch-13-avg-2-chunk-8-left-64.onnx"),
-            decoder=pick("decoder.onnx", "decoder-epoch-13-avg-2-chunk-8-left-64.onnx"),
-            joiner=pick("joiner.onnx", "joiner-epoch-13-avg-2-chunk-8-left-64.onnx"),
+            # 顺序很重要：这个模型包里 epoch-12 的权重实测检测不到任何关键词，
+            # epoch-99-avg-1 才正常，所以优先用后者。
+            encoder=pick("encoder.onnx",
+                         "encoder-epoch-99-avg-1-chunk-16-left-64.onnx",
+                         "encoder-epoch-12-avg-2-chunk-16-left-64.onnx",
+                         "encoder-epoch-13-avg-2-chunk-8-left-64.onnx"),
+            decoder=pick("decoder.onnx",
+                         "decoder-epoch-99-avg-1-chunk-16-left-64.onnx",
+                         "decoder-epoch-12-avg-2-chunk-16-left-64.onnx",
+                         "decoder-epoch-13-avg-2-chunk-8-left-64.onnx"),
+            joiner=pick("joiner.onnx",
+                        "joiner-epoch-99-avg-1-chunk-16-left-64.onnx",
+                        "joiner-epoch-12-avg-2-chunk-16-left-64.onnx",
+                        "joiner-epoch-13-avg-2-chunk-8-left-64.onnx"),
             num_threads=2,
             keywords_file=str(self.keywords_path()),
             keywords_score=self.score,
@@ -137,8 +211,10 @@ class WakeListener:
             num_trailing_blanks=1,
             provider="cpu",
         )
-        log.info("唤醒词已就绪：%r", self.phrase)
+        log.info("唤醒词已就绪：%s", self.phrase)
         return self._kws
+
+    # ---------------- 主循环 ----------------
 
     def _callback(self, indata, frames, time_info, status) -> None:  # noqa: ANN001
         if status:
@@ -178,7 +254,7 @@ class WakeListener:
                         blocksize=BLOCK, callback=self._callback, device=self.device,
                     )
                     mic.start()
-                    log.info("麦克风已就绪，等待唤醒词 %r", self.phrase)
+                    log.info("麦克风已就绪，等待唤醒词 %s", self.phrase)
                 except Exception as e:
                     log.warning("麦克风打不开：%s", e)
                     time.sleep(1.0)
