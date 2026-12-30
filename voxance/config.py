@@ -111,7 +111,8 @@ class Config:
             asr_model=_str("VOXANCE_ASR_MODEL", "medium"),
             asr_device=os.environ.get("VOXANCE_INPUT_DEVICE", "").strip() or None,
             wake_enabled=_bool("VOXANCE_WAKE", False),
-            wake_phrase=_str("VOXANCE_WAKE_PHRASE", "希沃希沃" if lang == "zh" else "seewo seewo"),
+            # 中文写法和英文拼写各给一条，谁命中都算唤醒
+            wake_phrase=_str("VOXANCE_WAKE_PHRASE", "希沃希沃,seewoseewo" if lang == "zh" else "seewoseewo"),
             wake_dir=_str("VOXANCE_WAKE_DIR", "sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01"),
             wake_threshold=_float("VOXANCE_WAKE_THRESHOLD", 0.25),
             wake_score=_float("VOXANCE_WAKE_SCORE", 1.0),
