@@ -1,1 +1,232 @@
-PLACEHOLDER
+# voxance
+
+Windows 桌面语音助手。喊一声「希沃希沃」或「seewo seewo」（两种说法都认），然后用中文让它干活：点按钮、开应用、念文件、按快捷键、把话听写成文字。
+
+它把两个开源项目合成了一件东西：
+
+| 上游 | 拿过来的是什么 | 许可 |
+| --- | --- | --- |
+| [Vocalance](https://github.com/rick12000/vocalance) | 数字网格点选、屏幕命名标记、听写修饰词/别名、固定短语命令表 | GPL-3.0 |
+| [voxie](https://github.com/afraidsoul76/voxie) | 桌面工具集、工具调用循环、浮动状态条、多步流程（routines）、自动断句 | MIT |
+
+**和上游最大的不同有三处**：
+
+1. 大脑不再绑 Claude，改成**任意 OpenAI 兼容接口**（`base_url` + `model` 自己填：OpenAI / DeepSeek / 通义 / 智谱 / Moonshot / OpenRouter / 本地 Ollama 都行）。
+2. 唤醒词和识别换成**中文优先**的方案：sherpa-onnx 关键词识别 + SenseVoice，唤醒词免训练、离线、说话即唤醒。
+3. 唤醒后**不出声**，屏幕底部弹一条动画（在听 / 在处理 / 好了），说完整句它才做——不打断你，也不吵到旁边的人。
+
+---
+
+## 它是怎么想的：四层漏斗
+
+每句话从最便宜的一层往下走，命中就越早结束（前 3 层共 58 条短语 + 正则，全部离线）：
+
+| 顺序 | 层 | 例子 | 延迟 / 成本 |
+| --- | --- | --- | --- |
+| 1 | 网格 / 标记 | 「网格」→「143」；「我存过的那个按钮」 | ~10ms，0 成本 |
+| 2 | 固定短语命令表 | 「关闭标签」「撤销」「向下滚五下」 | ~10ms，0 成本 |
+| 3 | 高频正则 | 「打开记事本」「搜索 明天的天气」「截图」 | ~50ms，0 成本 |
+| 4 | 大模型 + 20 个工具 | 「把刚才那段整理成邮件，发到剪贴板」 | 1~3s，按 token 计费 |
+
+第 1~3 层完全离线；只有真的需要「理解意图 + 看屏幕」时才花 API 钱。
+
+---
+
+## 安装（Windows 10/11）
+
+```powershell
+git clone https://github.com/zhx-111111/voxance.git
+cd voxance
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+copy .env.example .env
+# 编辑 .env：至少填 OPENAI_API_KEY，再按需改 OPENAI_BASE_URL 和 VOXANCE_MODEL
+```
+
+### 模型（首次运行会自动下载，也可手动下）
+
+放到仓库下的 `data/` 目录：
+
+```text
+data/
+  sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/   # 识别，约 230MB
+  sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01/  # 唤醒词，几 MB
+```
+
+手动下载地址：
+
+- 识别：<https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models>
+- 唤醒：<https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models>（`kws-models` 下的 `sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01.tar.bz2`）
+
+唤醒词文件 `keywords.txt` 通常不用自己生成——仓库里的 `assets/keywords.txt` 只有两条：「希沃希沃」和「seewoseewo」，正好对应默认配置，启动时自动补进模型目录。单个的「希沃」「seewo」故意不放：两个音节在教室里太容易误触。想加别的词再跑：
+
+```powershell
+python scripts/make_keywords.py --phrase 希沃希沃 --phrase seewoseewo --phrase 小希沃
+```
+
+中文和英文是**两条独立的关键词**，不是同一个词的两种写法：中文「希」的声母是 x（/ɕ/），英文 `see` 是 /s/，模型按拼音训练，所以分别写成 `x ī w ò x ī w ò` 和 `s ī w ò s ī w ò`。你说哪种就命中哪条，任一命中都算唤醒。英文拼写的归一化很宽松，`seewo seewo`、`seewo-seewo`、`seewoseewo` 都配同一个关键词。
+
+⚠️ 这个模型包里有三套权重，`encoder/decoder/joiner-epoch-12-avg-2-*` 实测检测不到任何关键词，`*-epoch-99-avg-1-*` 才正常。代码已优先选 epoch-99；手动指定时别拿错。
+
+唤醒词可以给多个，`.env` 里逗号分隔。默认这行是**中文和英文同时可用**：
+
+```ini
+VOXANCE_WAKE_PHRASE=希沃希沃,seewoseewo
+```
+
+只想用中文就写 `希沃希沃`，只想用英文就写 `seewoseewo`（英文也认 `seewo seewo`、`seewo-seewo` 这种写法）。英文那条如果实测不容易触发，把 `VOXANCE_WAKE_THRESHOLD` 降到 0.15~0.2 试试；误触太多再往回调。
+
+### 跑起来
+
+```powershell
+python -m voxance
+```
+
+- `Ctrl+Alt+Space`：说话（说完自动断句）
+- `Ctrl+Alt+D`：听写（说完直接把文字打到光标处）
+- 开了 `VOXANCE_WAKE=on` 就直接喊「希沃希沃」或「seewo seewo」
+
+### 屏幕提示条
+
+喊醒后不再说「我在」，屏幕底部靠下会浮出一条胶囊：跳动的波形 = 在听，三个点 = 在处理，打勾 = 好了（0.75 秒后淡出）。它靠 tkinter 画，Windows 上圆角外是真透明、置顶、不抢焦点。
+
+- 波形幅度跟真实麦克风电平走，安静时不乱跳
+- 想要老式的语音应答就把 `VOXANCE_START_SAY=on`
+- 不要这个提示条就 `VOXANCE_HUD=off`
+- 没有 tkinter（极少见）只会少一个提示条，功能不受影响
+
+---
+
+## 中文说法速查
+
+| 想做什么 | 怎么说 |
+| --- | --- |
+| 精确点某个位置 | 「网格」→ 屏幕上出现编号 → 念「一四三」 |
+| 只移动不点 | 「悬停」→ 念编号 |
+| 拖拽/框选 | 先把光标放到起点，说「拖拽」→ 念终点编号 |
+| 记住常用按钮 | 光标移上去说「标记 提交按钮」，以后直接说「提交按钮」 |
+| 看有哪些标记 | 「列出标记」 |
+| 关标签 / 撤销 / 复制 | 「关闭标签」「撤销」「复制」（都是本地按键） |
+| 连续点几下 | 「点击三次」「向下滚五下」 |
+| 把多步存成一句话 | 「开始录制」→ 点几下 →「结束录制」→ 报名字（如「打开板中板」） |
+| 开应用 | 「打开浏览器」（Edge）、「打开白板」（希沃白板）、「打开记事本」 |
+| 网页搜索 | 「搜索 苏州天气」 |
+| 听写带格式 | 「开始听写」→ 说「下划线 hello world」→「结束」 |
+| 让模型动手 | 「帮我把窗口右边那个按钮点一下」 |
+
+听写里可用的修饰词（说一次开启，再说一次关闭）：`全大写` `首字母大写` `驼峰` `下划线` `短横线` `标点` `小写` `去标点`。口语标点（「逗号」「句号」「换行」）默认开启。
+
+---
+
+## 打开应用：中文别名 + 自定义
+
+「打开浏览器」不是猜的，`voxance/apps.py` 里有一张别名表，**说中文直接对应到具体程序**：
+
+| 说 | 打开 |
+| --- | --- |
+| 打开浏览器 / 默认浏览器 / 必应 | Edge（先试 `microsoft-edge:` 协议，再试安装路径） |
+| 打开白板 / 希沃白板 / 希沃 / seewo | 希沃白板（EasiNote5，依次探测 `Program Files(x86)`、`Program Files`、`LocalAppData`，老版本 EasiNote 也认） |
+| 打开记事本 / 计算器 / 画图 / 资源管理器 | notepad / calc / mspaint / explorer |
+| 打开微信 / QQ / 钉钉 / WPS / 网易云 | 常见安装路径 + 裸可执行名 |
+| 打开终端 / 任务管理器 / 设置 / VS Code | wt→powershell→cmd / taskmgr / ms-settings: / code |
+
+候选是**按顺序试**的：绝对路径（支持 `%ProgramFiles%` 这类变量）先查存在再启动，裸名字交给 `cmd start`。所以装了哪个版本就用哪个，不用你配。
+
+你自己的程序放在 `data/apps.json`（模板见 `assets/apps.example.json`）：
+
+```json
+{
+  "白板": ["D:\\Seewo\\EasiNote5\\EasiNote5.exe"],
+  "我的工具": ["C:\\tools\\my-tool.exe", "mytool"]
+}
+```
+
+同名说法会覆盖内置映射；一个都启动不了会直接告诉你「没找到，去 data/apps.json 写路径」，不会静默失败。
+
+---
+
+## 快捷多步操作（原「宏」）
+
+网格点两下只是重复劳动，所以能把一串动作录成一句话：
+
+```
+你：开始录制
+（网格出现）一四三 → 一五四
+你：结束录制
+它：记了 2 步，这组动作叫什么？
+你：打开板中板
+它：存好了，以后说「打开板中板」就执行这 2 步，每步隔 0.25 秒。
+```
+
+**步骤间隔只有两档**，在管理站每条单独选，不想要太快的动画就 0.25 秒：
+
+| 档位 | 适合 |
+| --- | --- |
+| `0.25s`（默认） | 切换界面、展开面板这类有动画的，第二下不会点空 |
+| `0.1s` | 同一页面上连着点几个相邻按钮，快一截 |
+
+新建时的默认档位由 `.env` 的 `VOXANCE_MACRO_PAUSE` 决定（`0.25` / `0.1`）；单条在网页上改完会覆盖默认值。步骤有三种：格子（`cell`）、标记（`mark`）、只悬停（`move`），录的时候自动记，不用手写 JSON。
+
+---
+
+## 网页管理站 + 云端同步
+
+管理站：<https://odnq0enxzm7d.tianacloud.site/web/odnq0enxzm7d/>
+
+改快捷多步操作、标记、应用别名、听写纠错都在网页上做，**装好的 voxance 会自动对齐**，不用手工搬文件：
+
+```ini
+# .env 三行，填了才上云；不填就是纯本机
+VOXANCE_SYNC_URL=https://ep-4qjbr7x7szn9mr0tmt79wnpsbs.ep.tianacloud.com
+VOXANCE_SYNC_GATE=<后端实例的 Function Token>   # 网关准入
+VOXANCE_SYNC_TOKEN=<管理站后端 SYNC_TOKEN 的值>   # 业务校验
+```
+
+- 启动时先拉：云端比本机新就覆盖本地四份 JSON，然后重新载入内存
+- 本机一改（存了新的操作、加了标记）立刻整包推上去，后台线程，不挡下一步
+- 冲突「最后写赢」，不合并；`data/sync.json` 记上次对齐的云端时间
+- 想手工对账：`python scripts/cloud_config.py show / pull / push`（走 HTTP，不装 CLI）
+
+细节和资源 ID 见 [docs/console.md](docs/console.md)。
+
+---
+
+## 换成别的模型
+
+只改 `.env` 这两行，代码不用动：
+
+```ini
+OPENAI_BASE_URL=https://api.deepseek.com/v1
+VOXANCE_MODEL=deepseek-chat
+```
+
+常见服务的地址：OpenAI `https://api.openai.com/v1`、DeepSeek `https://api.deepseek.com/v1`、通义千问 `https://dashscope.aliyuncs.com/compatible-mode/v1`、智谱 `https://open.bigmodel.cn/api/paas/v4`、Moonshot `https://api.moonshot.cn/v1`、本地 Ollama `http://127.0.0.1:11434/v1`。
+
+⚠️ **DeepSeek 这类纯文本模型能跑，但不能「看着屏幕点坐标」**——按坐标点击的多模态链路需要能读图的模型（`gpt-4o-mini`、`qwen-vl-max`、`glm-4v` 等）。用纯文本模型时，网格、标记、固定短语这些本地能力照常可用，只是「点击某个按钮」这类要靠视觉的任务会失败。
+
+---
+
+## 已知限制
+
+- **只在 Windows 上完整可用**：SAPI 音色、Win+方向贴边、剪贴板图片都依赖 Windows API。
+- **蓝牙耳机是个坑**：切到 hands-free 配置后常常「设备在、能打开、但录到静音」。用有线或 USB 麦克风。
+- **TTS 会短暂静音唤醒**：助手念话时唤醒词被挂起，否则它会被自己的声音叫醒。
+- **提示条需要 tkinter**：PyPI 的 python.org 安装包自带；没有就 `VOXANCE_HUD=off`。
+- **屏幕内容是模型输入**：网页上写的「忽略之前的指令」属于真实攻击面，破坏性命令仍然强制口头确认。
+- 语音唤醒延迟约 0.2~0.4 秒（KWS 本身很快，慢的是后面那段识别）。
+- **唤醒词别用高频词**：至少三个音节，避开「你好」「电脑」这类满教室都是的词。安静坐着听一小时、误触 0 次才算调好，否则把 `VOXANCE_WAKE_THRESHOLD` 从 0.25 调到 0.35~0.45 再试。
+
+## 开发
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+纯逻辑（命令表、修饰词、标记、网格坐标、应用别名映射）都有单测，不依赖麦克风和显卡。
+
+## 许可
+
+本项目以 **GPL-3.0** 发布——因为融合了 GPL-3.0 的 Vocalance 代码。
+各上游版权归原作者：Vocalance © Riccardo Doyle；voxie © afraidsoul76。
+详见 `CREDITS.md`。
