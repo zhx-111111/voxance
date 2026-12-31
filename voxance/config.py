@@ -89,6 +89,7 @@ class Config:
     data_dir: Path
     marks_file: Path
     aliases_file: Path
+    macros_file: Path        # 录好的连续点击（宏）
 
     # ---- 屏幕提示 / 应用别名 ----
     hud_enabled: bool        # 屏幕底部动画条（不出声）
@@ -132,6 +133,7 @@ class Config:
             data_dir=data_dir,
             marks_file=data_dir / "marks.json",
             aliases_file=data_dir / "aliases.json",
+            macros_file=data_dir / "macros.json",
             hud_enabled=_bool("VOXANCE_HUD", True),
             startup_say=_bool("VOXANCE_START_SAY", False),
             apps_file=data_dir / "apps.json",
