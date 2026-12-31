@@ -24,6 +24,19 @@ class Intent:
     meta: dict[str, Any] = field(default_factory=dict)
 
 
+# SenseVoice 开了 ITN，识别结果基本都带句号：「打开浏览器。」。
+# 命令层自己会去标点，正则层和标记匹配不会，于是应用名被捕获成「浏览器。」。
+# 统一在路由入口剥掉句末标点（听写通道不经这里，那边的标点是有意保留的）。
+_TAIL_PUNCT = "。．.，,、；;：:！!？?…~～ \t\r\n\"'”’」』）)】]》"
+
+
+def strip_tail(text: str) -> str:
+    t = (text or "").strip()
+    while t and t[-1] in _TAIL_PUNCT:
+        t = t[:-1].rstrip()
+    return t
+
+
 _CN_DIGITS = {"零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
               "六": 6, "七": 7, "八": 8, "九": 9}
 
@@ -65,7 +78,7 @@ class Router:
     # ---------------- 主入口 ----------------
 
     def route(self, text: str) -> Intent:
-        t = (text or "").strip()
+        t = strip_tail(text)
         if not t:
             return Intent("none", say="没听清，再说一遍？")
 
