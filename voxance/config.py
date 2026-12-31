@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 from dataclasses import dataclass
@@ -44,6 +45,23 @@ def _float(name: str, default: float) -> float:
         return float(os.environ.get(name, "").strip())
     except (TypeError, ValueError):
         return default
+
+
+def cloud_file() -> dict:
+    """assets/cloud.json：仓库里预置的云同步地址与令牌，环境变量优先于它。
+
+    放在仓库里是为了「装上就能用」——新机器不用手写 .env。
+    想换成自己的后端就改这个文件，或者用 VOXANCE_SYNC_* 覆盖。
+    """
+    path = Path(_str("VOXANCE_SYNC_FILE", str(ROOT / "assets" / "cloud.json"))).expanduser()
+    try:
+        if path.exists():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
 
 
 def _pause(name: str) -> float:
@@ -116,6 +134,7 @@ class Config:
         load_dotenv()
         data_dir = Path(_str("VOXANCE_DATA_DIR", str(ROOT / "data"))).expanduser()
         lang = _str("VOXANCE_LANGUAGE", "zh").lower()
+        cf = cloud_file()
         return cls(
             api_key=_str("OPENAI_API_KEY") or _str("VOXANCE_API_KEY"),
             base_url=_str("OPENAI_BASE_URL", "https://api.openai.com/v1"),
@@ -146,9 +165,9 @@ class Config:
             aliases_file=data_dir / "aliases.json",
             macros_file=data_dir / "macros.json",
             macro_pause=_pause("VOXANCE_MACRO_PAUSE"),
-            sync_url=_str("VOXANCE_SYNC_URL", ""),
-            sync_gate=_str("VOXANCE_SYNC_GATE", ""),
-            sync_token=_str("VOXANCE_SYNC_TOKEN", ""),
+            sync_url=_str("VOXANCE_SYNC_URL", "") or str(cf.get("url") or ""),
+            sync_gate=_str("VOXANCE_SYNC_GATE", "") or str(cf.get("gate") or ""),
+            sync_token=_str("VOXANCE_SYNC_TOKEN", "") or str(cf.get("token") or ""),
             hud_enabled=_bool("VOXANCE_HUD", True),
             startup_say=_bool("VOXANCE_START_SAY", False),
             apps_file=data_dir / "apps.json",
