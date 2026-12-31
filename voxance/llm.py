@@ -142,6 +142,19 @@ class LLM:
                         "content": str(result)[:4000],
                     })
 
+                    # 模型主动要求重看屏幕时，把真图给它——原来这里只回一句
+                    # 「截图已附上」，模型其实什么也没看见。
+                    if name == "screenshot" and ok:
+                        shot_now = tools.screenshot_jpeg()
+                        if shot_now:
+                            messages.append({
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": "这是刚截的当前屏幕。"},
+                                    {"type": "image_url", "image_url": {"url": _data_uri(shot_now)}},
+                                ],
+                            })
+
                 # 点完之后回传一张新截图，让模型自己校对有没有点偏
                 if clicked:
                     shot = tools.screenshot_jpeg()
