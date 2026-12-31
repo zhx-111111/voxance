@@ -336,6 +336,38 @@ def click_cell(index: int) -> tuple[str, bool]:
     return click_at(x, y)
 
 
+# ---------------------------------------------------------------- 文件索引
+
+def find_file(query: str, limit: int = 5) -> tuple[str, bool]:
+    """在桌面/文档/下载的文件索引里按半个名字找。"""
+    from . import fileindex
+
+    try:
+        hits = fileindex.search(query, limit=int(limit))
+    except Exception as e:
+        return f"文件索引不可用：{e}", False
+    if not hits:
+        return (f"没找到和「{query}」有关的文件。"
+                f"（索引只覆盖桌面/文档/下载，可跑 scripts/scan_files.py 重扫）"), False
+    return "找到这些（新→旧）：" + fileindex.describe(hits, len(hits)), True
+
+
+def open_file(target: str) -> tuple[str, bool]:
+    """按完整路径，或按文件名模糊找最近的那份打开。"""
+    from . import fileindex
+
+    p = Path(os.path.expandvars(str(target)))
+    if p.exists() and p.is_file():
+        return fileindex.open_path(str(p))
+    best = fileindex.find_best(target)
+    if best:
+        return fileindex.open_path(best["path"])
+    hits = fileindex.search(target, limit=3)
+    if hits:
+        return "有这几份，说清楚是哪份：" + fileindex.describe(hits), False
+    return f"没找到「{target}」。", False
+
+
 # ---------------------------------------------------------------- 声明
 
 def _tool(name: str, desc: str, props: dict[str, Any], required: list[str]) -> dict[str, Any]:
@@ -378,6 +410,15 @@ OPENAI_TOOLS: list[dict[str, Any]] = [
     _tool("click_mark", "点击用户事先存好的命名标记。", {"name": _S}, ["name"]),
     _tool("save_mark", "把当前鼠标位置存成一个命名标记，以后可按名字点。", {"name": _S}, ["name"]),
     _tool("list_marks", "列出已存的标记。", {}, []),
+    _tool("find_file",
+          "按文件名在桌面/文档/下载里找文件，支持半个名字，如 '三角函数课件'、'最新的报告'。"
+          "返回候选清单（含路径和日期）。",
+          {"query": _S, "limit": _I}, ["query"]),
+    _tool("open_file",
+          "打开文件。target 可以是完整路径，也可以是文件名（会找最近的那份）。",
+          {"target": _S}, ["target"]),
+    _tool("list_macros", "列出一句话就能触发的宏（录好的连续点击序列）。", {}, []),
+    _tool("run_macro", "执行一个已录好的宏，如「打开板中板」。", {"name": _S}, ["name"]),
 ]
 
 
@@ -390,6 +431,22 @@ def set_grid_overlay(fn: Callable[[], str]) -> None:
     """由 app 注入：真正画网格并等用户报编号的那个函数。"""
     global _GRID_OVERLAY
     _GRID_OVERLAY = fn
+
+
+_MACRO_STORE = None
+_MACRO_RUNNER: Callable[[str], tuple[str, bool]] | None = None
+
+
+def set_macro_store(store) -> None:
+    """由 app 注入同一个 MacroStore，模型层和语音层看到同一批宏。"""
+    global _MACRO_STORE
+    _MACRO_STORE = store
+
+
+def set_macro_runner(fn: Callable[[str], tuple[str, bool]]) -> None:
+    """由 app 注入真正的宏回放（要关网格、按步骤点）。"""
+    global _MACRO_RUNNER
+    _MACRO_RUNNER = fn
 
 
 def call(name: str, args: dict[str, Any]) -> tuple[str, bool]:
@@ -450,6 +507,17 @@ def call(name: str, args: dict[str, Any]) -> tuple[str, bool]:
         if name == "list_marks":
             names = mark_store().names()
             return ("已存标记：" + "、".join(names)) if names else "还没有标记。", True
+        if name == "find_file":
+            return find_file(str(args["query"]), int(args.get("limit", 5) or 5))
+        if name == "open_file":
+            return open_file(str(args["target"]))
+        if name == "list_macros":
+            names = _MACRO_STORE.names() if _MACRO_STORE is not None else []
+            return ("已存宏：" + "、".join(names)) if names else "还没有录宏。", True
+        if name == "run_macro":
+            if _MACRO_RUNNER is None:
+                return "宏回放没接上。", False
+            return _MACRO_RUNNER(str(args["name"]))
         return f"没有叫 {name} 的工具。", False
     except Exception as e:
         log.exception("工具 %s 失败", name)
