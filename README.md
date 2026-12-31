@@ -172,16 +172,21 @@ python -m voxance
 
 ## 网页管理站 + 云端同步
 
-管理站：<https://odnq0enxzm7d.tianacloud.site/web/odnq0enxzm7d/>
+管理站（公网页面，打开即用，不用登录）：<https://tiana-odnq0enxzm7d.pages.dev/>
 
-改快捷多步操作、标记、应用别名、听写纠错都在网页上做，**装好的 voxance 会自动对齐**，不用手工搬文件：
+改快捷多步操作、标记、应用别名、听写纡错都在网页上做，**装好的 voxance 会自动对齐**，不用手工搬文件：
 
-```ini
-# .env 三行，填了才上云；不填就是纯本机
-VOXANCE_SYNC_URL=https://ep-4qjbr7x7szn9mr0tmt79wnpsbs.ep.tianacloud.com
-VOXANCE_SYNC_GATE=<后端实例的 Function Token>   # 网关准入
-VOXANCE_SYNC_TOKEN=<管理站后端 SYNC_TOKEN 的值>   # 业务校验
+**不用手写 `.env`**：这三样已经预置在仓库的 `assets/cloud.json` 里，装完直接就是通的。
+
+```json
+{
+  "url": "https://ep-4qjbr7x7szn9mr0tmt79wnpsbs.ep.tianacloud.com",
+  "gate": "…",   // 网关准入：后端实例的 Function Token
+  "token": "…"   // 业务校验：后端参数 SYNC_TOKEN 的值
+}
 ```
+
+想换后端就改这个文件；想临时覆盖就设 `VOXANCE_SYNC_URL / VOXANCE_SYNC_GATE / VOXANCE_SYNC_TOKEN`（环境变量优先），或者干脆换一个文件 `VOXANCE_SYNC_FILE=某路径`。三项都为空时自动跳过同步，纯本机跑。
 
 - 启动时先拉：云端比本机新就覆盖本地四份 JSON，然后重新载入内存
 - 本机一改（存了新的操作、加了标记）立刻整包推上去，后台线程，不挡下一步
