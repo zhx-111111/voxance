@@ -86,6 +86,12 @@ class TestPull(Base):
         self.net([{"items": {"macros": {"y": {}}}, "updated_at": "2026-12-31T09:00:00Z"}])
         self.assertEqual(self.c.pull(force=True), ["macros"])
 
+    def test_pulls_llm_json(self):
+        self.net([{"items": {"llm": {"api_key": "sk-x", "model": "glm-4v"}},
+                   "updated_at": "2026-12-31T10:00:00Z"}])
+        self.assertEqual(self.c.pull(), ["llm"])
+        self.assertEqual(json.loads((self.dir / "llm.json").read_text())["model"], "glm-4v")
+
     def test_ignores_unknown_keys(self):
         self.net([{"items": {"something": [1], "macros": {}}, "updated_at": "2026-12-31T10:00:00Z"}])
         self.assertEqual(self.c.pull(), ["macros"])
@@ -108,16 +114,19 @@ class TestGate(Base):
 
 
 class TestPush(Base):
-    def test_sends_all_four_keys(self):
+    def test_sends_all_five_keys(self):
         (self.dir / "macros.json").write_text(json.dumps({"a": {"steps": []}}), encoding="utf-8")
-        fake = self.net([{"ok": True, "saved": ["macros", "marks", "apps", "aliases"],
+        (self.dir / "llm.json").write_text(json.dumps({"model": "deepseek-chat"}), encoding="utf-8")
+        fake = self.net([{"ok": True, "saved": ["macros", "marks", "apps", "aliases", "llm"],
                           "updated_at": "2026-12-31T11:00:00Z"}])
         out = self.c.push()
         self.assertEqual(out["updated_at"], "2026-12-31T11:00:00Z")
         method, url, body, _headers = fake.calls[0]
         self.assertEqual(method, "POST")
-        self.assertEqual(sorted(body["items"]), ["aliases", "apps", "macros", "marks"])
+        self.assertEqual(sorted(body["items"]),
+                         ["aliases", "apps", "llm", "macros", "marks"])
         self.assertEqual(body["items"]["macros"], {"a": {"steps": []}})
+        self.assertEqual(body["items"]["llm"], {"model": "deepseek-chat"})
         self.assertEqual(json.loads(self.c.state_file.read_text())["remote_updated_at"],
                          "2026-12-31T11:00:00Z")
 
@@ -145,6 +154,84 @@ class TestSync(Base):
         self.net([{"ok": False, "error": "token 不对"}])
         with self.assertRaises(RuntimeError):
             self.c.fetch()
+
+
+class TestLLMConfig(unittest.TestCase):
+    """data/llm.json 是网页「AI 模型」那一页的落点：环境变量优先。"""
+
+    KEYS = ("OPENAI_API_KEY", "OPENAI_BASE_URL", "VOXANCE_MODEL", "VOXANCE_API_KEY",
+            "VOXANCE_MAX_TOKENS", "VOXANCE_TEMPERATURE", "VOXANCE_LLM_FILE")
+
+    def setUp(self):
+        self.saved = {k: os.environ.pop(k, None) for k in self.KEYS}
+        self.tmp = tempfile.TemporaryDirectory()
+        os.environ["VOXANCE_DATA_DIR"] = self.tmp.name
+        (Path(self.tmp.name) / "llm.json").write_text(json.dumps(
+            {"api_key": "sk-web", "base_url": "https://api.deepseek.com/v1",
+             "model": "deepseek-chat", "max_tokens": "2048", "temperature": "0.3"}),
+            encoding="utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+        os.environ.pop("VOXANCE_DATA_DIR", None)
+        for k in self.KEYS:
+            os.environ.pop(k, None)
+            if self.saved.get(k) is not None:
+                os.environ[k] = self.saved[k]
+
+    def test_reads_model_from_file(self):
+        cfg = Config.from_env()
+        self.assertEqual((cfg.api_key, cfg.model), ("sk-web", "deepseek-chat"))
+        self.assertEqual(cfg.base_url, "https://api.deepseek.com/v1")
+        self.assertEqual((cfg.max_tokens, cfg.temperature), (2048, 0.3))
+        self.assertTrue(cfg.llm_enabled)
+
+    def test_env_over_model_file(self):
+        os.environ["VOXANCE_MODEL"] = "gpt-4o-mini"
+        self.assertEqual(Config.from_env().model, "gpt-4o-mini")
+
+    def test_dirty_values_fall_back(self):
+        (Path(self.tmp.name) / "llm.json").write_text(
+            json.dumps({"max_tokens": "很多", "temperature": "唔"}), encoding="utf-8")
+        cfg = Config.from_env()
+        self.assertEqual((cfg.max_tokens, cfg.temperature), (1024, 0.2))
+
+
+class TestLLMWatch(unittest.TestCase):
+    """网页改了 data/llm.json，正在跑的进程下一次说话就换模型，不用重启。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.saved = {k: os.environ.pop(k, None) for k in
+                      ("OPENAI_API_KEY", "OPENAI_BASE_URL", "VOXANCE_MODEL", "VOXANCE_DATA_DIR")}
+        os.environ["VOXANCE_DATA_DIR"] = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+        os.environ.pop("VOXANCE_DATA_DIR", None)
+        for k, v in self.saved.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+
+    def test_picks_up_new_model(self):
+        from voxance.llm import LLM
+
+        llm = LLM(Config.from_env())
+        self.assertFalse(llm.cfg.llm_enabled)
+        (Path(self.tmp.name) / "llm.json").write_text(
+            json.dumps({"api_key": "sk-x", "base_url": "https://api.deepseek.com/v1",
+                        "model": "deepseek-chat"}), encoding="utf-8")
+        llm._watch_config()
+        self.assertEqual((llm.cfg.model, llm.cfg.llm_enabled), ("deepseek-chat", True))
+
+    def test_no_file_keeps_env(self):
+        from voxance.llm import LLM
+
+        os.environ["VOXANCE_MODEL"] = "glm-4v"
+        llm = LLM(Config.from_env())
+        llm._watch_config()
+        self.assertEqual(llm.cfg.model, "glm-4v")
 
 
 class TestConfigFallback(unittest.TestCase):
