@@ -37,8 +37,17 @@ def strip_tail(text: str) -> str:
     return t
 
 
+def norm(text: str) -> str:
+    """宏名比对用：去空格、转小写（「打开 板中板」=「打开板中板」）。"""
+    return "".join((text or "").split()).lower()
+
+
 _CN_DIGITS = {"零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
               "六": 6, "七": 7, "八": 8, "九": 9}
+
+_REC_START = {"开始录制", "开始记录", "录制宏", "录宏", "录制"}
+_REC_STOP = {"结束录制", "录制结束", "停止录制", "录完", "录好了"}
+_FILE_RE = re.compile(r"^(?:找文件|找一下文件|找个文件|找那份|找到)\s*(.+)$")
 
 _OPEN_RE = re.compile(r"^(?:打开|启动|运行|开一下)\s*(.+)$")
 _SEARCH_RE = re.compile(r"^(?:搜索|搜一下|查一下|百度一下)\s*(.+)$")
@@ -65,8 +74,10 @@ def _cn_to_int(token: str) -> int | None:
 
 
 class Router:
-    def __init__(self, mark_names: Any = None, stop_phrase: str = "结束") -> None:
+    def __init__(self, mark_names: Any = None, stop_phrase: str = "结束",
+                 macro_names: Any = None) -> None:
         self.mark_names = mark_names or (lambda: [])
+        self.macro_names = macro_names or (lambda: [])
         self.stop_phrase = stop_phrase
         self.awaiting_grid = False
         self.awaiting_move = False
@@ -81,6 +92,15 @@ class Router:
         t = strip_tail(text)
         if not t:
             return Intent("none", say="没听清，再说一遍？")
+
+        # 第 0 层：录制宏 + 宏名直呼（宏名优先于网格等待，随时能喊）
+        if t in _REC_START:
+            return Intent("macro_record_start", say="开始记，做完说结束录制。")
+        if t in _REC_STOP:
+            return Intent("macro_record_stop")
+        macros = {norm(n): n for n in self.macro_names()}
+        if t.lower().replace(" ", "") in macros:
+            return Intent("macro", data=macros[t.lower().replace(" ", "")])
 
         # 网格等待中：下一句只当编号
         if self.awaiting_grid:
@@ -147,6 +167,10 @@ class Router:
         m = _OPEN_RE.match(t)
         if m:
             return Intent("open", data=m.group(1).strip())
+
+        m = _FILE_RE.match(t)
+        if m:
+            return Intent("file_find", data=m.group(1).strip())
 
         m = _SEARCH_RE.match(t)
         if m:
