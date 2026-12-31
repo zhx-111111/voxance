@@ -10,6 +10,7 @@
   * show() 立刻返回，主线程继续；close() 阻塞到窗口真的 withdraw 了再返回，
     这样紧跟着的 click_cell 不会点到自己身上。
   * Windows 上给窗口加 WS_EX_TRANSPARENT / WS_EX_NOACTIVATE，鼠标和焦点都穿透。
+  * 15 秒没人报编号就自己收起来（AUTO_CLOSE），不会长期盖着屏幕。
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from typing import Any, Callable
 
 log = logging.getLogger("voxance.grid")
 
+AUTO_CLOSE = 15.0          # 一直没人报编号就自己收起来，避免长期盖着屏幕
 BG = "#0b1220"
 LINE = "#39d0ff"
 TEXT = "#f2fbff"
@@ -106,7 +108,7 @@ class GridOverlay:
         canvas = tk.Canvas(root, width=sw, height=sh, highlightthickness=0, bg=BG)
         canvas.pack()
 
-        state = {"drawn": False}
+        state = {"drawn": False, "deadline": 0.0}
 
         def draw() -> None:
             from PIL import Image, ImageTk
@@ -163,6 +165,7 @@ class GridOverlay:
                 while True:
                     cmd, _ = self._q.get_nowait()
                     if cmd == "show":
+                        state["deadline"] = time.time() + AUTO_CLOSE
                         if not state["drawn"]:
                             draw()
                             click_through()
@@ -172,6 +175,7 @@ class GridOverlay:
                         except Exception:
                             pass
                     elif cmd == "close":
+                        state["deadline"] = 0.0
                         try:
                             root.withdraw()
                             state["drawn"] = False
@@ -180,6 +184,15 @@ class GridOverlay:
                         self._hidden.set()
             except queue.Empty:
                 pass
+
+            if state["drawn"] and state["deadline"] and time.time() > state["deadline"]:
+                try:
+                    root.withdraw()
+                except Exception:
+                    pass
+                state["drawn"] = False
+                state["deadline"] = 0.0
+                self._hidden.set()
 
             if self._stopped:
                 try:
