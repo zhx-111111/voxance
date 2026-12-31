@@ -46,6 +46,11 @@ def _float(name: str, default: float) -> float:
         return default
 
 
+def _pause(name: str) -> float:
+    """步骤间隔只认两档：0.1 和 0.25（0.25 是默认，白板切换动画够用）。"""
+    return 0.1 if abs(_float(name, 0.25) - 0.1) < 1e-6 else 0.25
+
+
 def _str(name: str, default: str = "") -> str:
     return os.environ.get(name, "").strip() or default
 
@@ -89,7 +94,13 @@ class Config:
     data_dir: Path
     marks_file: Path
     aliases_file: Path
-    macros_file: Path        # 录好的连续点击（宏）
+    macros_file: Path        # 录好的连续点击（快捷多步操作）
+    macro_pause: float       # 多步操作里两步之间停多久，只给 0.1 或 0.25
+
+    # ---- 云端同步（可空：没配就纯本机跑）----
+    sync_url: str            # 同步服务地址，填到 /state 或只填域名都行
+    sync_gate: str           # 网关准入：后端实例的 Function Token
+    sync_token: str          # 业务层：服务端 SYNC_TOKEN 云密钥对应的值
 
     # ---- 屏幕提示 / 应用别名 ----
     hud_enabled: bool        # 屏幕底部动画条（不出声）
@@ -134,6 +145,10 @@ class Config:
             marks_file=data_dir / "marks.json",
             aliases_file=data_dir / "aliases.json",
             macros_file=data_dir / "macros.json",
+            macro_pause=_pause("VOXANCE_MACRO_PAUSE"),
+            sync_url=_str("VOXANCE_SYNC_URL", ""),
+            sync_gate=_str("VOXANCE_SYNC_GATE", ""),
+            sync_token=_str("VOXANCE_SYNC_TOKEN", ""),
             hud_enabled=_bool("VOXANCE_HUD", True),
             startup_say=_bool("VOXANCE_START_SAY", False),
             apps_file=data_dir / "apps.json",
