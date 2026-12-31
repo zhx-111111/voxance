@@ -2,6 +2,7 @@ openai>=1.40.0
 numpy>=1.24
 sounddevice>=0.4.6
 sherpa-onnx>=1.10.0
+sentencepiece>=0.2.0  # 生成唤醒词（scripts/make_keywords.py 走 text2token）时需要
 faster-whisper>=1.0.0
 pyautogui>=0.9.54
 pygetwindow>=0.0.9
