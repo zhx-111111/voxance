@@ -117,6 +117,26 @@ def click_at(x: float, y: float, button: str = "left", clicks: int = 1) -> tuple
         return f"点击失败: {e}", False
 
 
+def _clipboard_is_rich() -> bool:
+    """剪贴板里是不是图片/文件这类「一覆盖就找不回来」的内容。"""
+    if not IS_WINDOWS:
+        return False
+    try:
+        import win32clipboard as cb
+        import win32con
+
+        cb.OpenClipboard()
+        try:
+            for fmt in (win32con.CF_DIB, win32con.CF_BITMAP, win32con.CF_HDROP):
+                if cb.IsClipboardFormatAvailable(fmt):
+                    return True
+            return False
+        finally:
+            cb.CloseClipboard()
+    except Exception:
+        return False
+
+
 def type_text(text: str) -> tuple[str, bool]:
     try:
         import pyautogui
@@ -124,19 +144,24 @@ def type_text(text: str) -> tuple[str, bool]:
         try:
             import pyperclip
 
+            # 只备份纯文本：pyperclip.paste() 遇到图片会返回空串，原来那套
+            # 「备份-粘贴-恢复」等于把用户的图片静默换成了空内容。
+            rich = _clipboard_is_rich()
             old = ""
-            try:
-                old = pyperclip.paste()
-            except Exception:
-                pass
+            if not rich:
+                try:
+                    old = pyperclip.paste() or ""
+                except Exception:
+                    old = ""
             pyperclip.copy(text)
             pyautogui.hotkey("ctrl", "v")
-            try:
-                if old:
+            if old:
+                try:
                     pyperclip.copy(old)
-            except Exception:
-                pass
-            return f"已粘贴 {len(text)} 个字符", True
+                except Exception:
+                    pass
+            note = "（剪贴板里原来的图片/文件已被这段文字替换）" if rich else ""
+            return f"已粘贴 {len(text)} 个字符{note}", True
         except Exception:
             from pynput.keyboard import Controller
 
@@ -264,12 +289,22 @@ def run_shell(command: str) -> tuple[str, bool]:
 _MARK_STORE = None
 
 
+def set_mark_store(store) -> None:
+    """由 app 注入同一个 MarkStore 实例。
+
+    原来这里是独立单例、指着相对当前工作目录的 data/marks.json，结果模型
+    save_mark 存的点语音层看不到，从别的目录启动还会写到另一个文件。
+    """
+    global _MARK_STORE
+    _MARK_STORE = store
+
+
 def mark_store():
     global _MARK_STORE
     if _MARK_STORE is None:
         from .targets import MarkStore
 
-        _MARK_STORE = MarkStore()
+        _MARK_STORE = MarkStore()   # 兜底：独立使用 tools 时才有这种情况
     return _MARK_STORE
 
 
@@ -361,7 +396,7 @@ def call(name: str, args: dict[str, Any]) -> tuple[str, bool]:
     try:
         if name == "screenshot":
             w, h = screen_size()
-            return f"屏幕 {w}x{h}，截图已附上。", True
+            return f"屏幕 {w}x{h}，新截图附在下一步。", True
         if name == "click_at":
             return click_at(args["x"], args["y"], args.get("button", "left"), int(args.get("clicks", 1)))
         if name == "move_to":
