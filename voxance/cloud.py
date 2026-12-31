@@ -1,8 +1,11 @@
 """云端同步：让网页管理站和这台 Windows 上的 voxance 用同一份配置。
 
 云端是 Tiana 上的一个 Go 后端（function：voxance 配置同步），
-它自己不存东西，读写的是云数据库里那张 kv 表，四行对应本机的四个文件：
-macros.json / marks.json / apps.json / aliases.json。
+它自己不存东西，读写的是云数据库里那张 kv 表，五行对应本机的五个文件：
+macros.json / marks.json / apps.json / aliases.json / llm.json。
+
+llm.json 是「AI 模型」那一页的落点（接口地址、模型名、API Key 等），
+本机读它时环境变量优先（见 config.py），网页改完之后，本机下一次说话就会用上新的模型配置。
 
 同步策略刻意做得笨一点，好在出问题时能看懂：
 
@@ -24,7 +27,7 @@ from urllib.request import Request, urlopen
 
 log = logging.getLogger("voxance.cloud")
 
-KEYS = ("macros", "marks", "apps", "aliases")
+KEYS = ("macros", "marks", "apps", "aliases", "llm")
 
 # 这些文件名和 KEYS 一一对应，顺序别改
 FILES = {
@@ -32,6 +35,7 @@ FILES = {
     "marks": "marks.json",
     "apps": "apps.json",
     "aliases": "aliases.json",
+    "llm": "llm.json",
 }
 
 
@@ -144,7 +148,7 @@ class Cloud:
         return changed
 
     def push(self) -> dict[str, Any]:
-        """整包上传本地四份文件。"""
+        """整包上传本地五份文件。"""
         if not self.enabled:
             return {"ok": False, "error": "没配置"}
         items = {key: self._read_local(key) for key in KEYS}
