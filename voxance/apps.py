@@ -6,7 +6,8 @@
   1. 先查别名表（内置常见应用 + 用户 data/apps.json 里的覆盖）
   2. 候选里凡是绝对路径（支持 %ProgramFiles% 这类变量）就检查存在性，存在才开
   3. 剩下的是可执行名或协议（msedge、microsoft-edge:、notepad），交给 cmd start
-  4. 全失败给一句人话，而不是静默失败
+  4. 别名表里压根没登记的（「剪映」「几何画板」），落到系统应用索引上按名字模糊找
+  5. 全失败给一句人话，而不是静默失败
 
 用户自带路径示例（data/apps.json）：
 
@@ -24,6 +25,8 @@ import platform
 import re
 import subprocess
 from pathlib import Path
+
+from . import index as appindex
 
 log = logging.getLogger("voxance.apps")
 
@@ -244,7 +247,8 @@ def load_user(path: Path) -> dict[str, list[str]]:
 def describe(user: dict[str, list[str]] | None = None) -> str:
     """给系统提示词用的一句话清单。"""
     names = sorted({label for label, _ in build_table(user if user is not None else _USER).values()})
-    return "、".join(names)
+    return ("、".join(names)
+            + "。清单外的软件也可以直接说名字，会按开始菜单和商店应用自动查找")
 
 
 def lookup(name: str, user: dict[str, list[str]] | None = None) -> tuple[str | None, tuple[str, ...]]:
@@ -308,6 +312,22 @@ def launch(name: str, user: dict[str, list[str]] | None = None,
             continue
         if _start_bare(expanded, plat):
             return f"开了{label or expanded}。", True
+
+    # 别名表没命中（或命中但启动失败）：查系统应用索引。
+    # 「打开剪映」这类没登记过的名字全靠这一层，说非全称也能摸到。
+    try:
+        hit, cands = appindex.resolve(name)
+    except Exception as e:
+        log.debug("应用索引不可用：%s", e)
+        hit, cands = None, []
+    if hit:
+        msg, started = appindex.start(hit, plat)
+        if started:
+            return f"{msg}。", True
+        log.warning(msg)
+    if cands:
+        return (f"没找到{label or name}。机器上装的有：{appindex.describe(cands)}，"
+                f"说清楚点是哪个？"), False
 
     tried = "、".join(expand(c) for c in candidates[:3])
     log.info("没找到可启动的目标：%s", tried)
