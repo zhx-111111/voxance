@@ -1,4 +1,4 @@
-"""宏：把「先点 143、再点 154」这种连续动作录下来，存成一句话。
+"""快捷多步操作（内部叫宏）：把「先点 143、再点 154」这种连续动作录下来，存成一句话。
 
 为什么需要：网格点两下只是重复劳动，用户真正要的是「打开板中板」这四个字。
 
@@ -6,6 +6,9 @@
   {"kind": "cell", "value": 143}   网格格子（点击时自动关遮罩再点）
   {"kind": "mark", "value": "提交"} 命名标记
   {"kind": "move", "value": 154}   只移动不点的格子
+
+每条还可以带一个 "pause"：两步之间停多久，只认 0.1 和 0.25 两档；
+不带就用配置里的默认值（VOXANCE_MACRO_PAUSE，默认 0.25）。
 
 存 data/macros.json：
 
@@ -24,6 +27,18 @@ from typing import Any, Callable
 log = logging.getLogger("voxance.macros")
 
 KINDS = ("cell", "mark", "move")
+PAUSES = (0.1, 0.25)          # 只放这两档，别的值一律拉回 0.25
+
+
+def clean_pause(value: Any, default: float = 0.25) -> float:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return default
+    for p in PAUSES:
+        if abs(v - p) < 1e-6:
+            return p
+    return default
 
 
 def norm(name: str) -> str:
@@ -57,12 +72,26 @@ class MacroStore:
 
     # ---------------- 增删查 ----------------
 
-    def add(self, name: str, steps: list[dict[str, Any]]) -> None:
+    def add(self, name: str, steps: list[dict[str, Any]], pause: float = 0.25) -> None:
         clean = [s for s in steps if isinstance(s, dict) and s.get("kind") in KINDS]
         if not name or not clean:
             return
-        self._data[name] = {"steps": clean, "created": time.strftime("%Y-%m-%d %H:%M:%S")}
+        self._data[name] = {"steps": clean, "pause": clean_pause(pause),
+                            "created": time.strftime("%Y-%m-%d %H:%M:%S")}
         self.save()
+
+    def set_pause(self, name: str, pause: float) -> bool:
+        hit = self.find(name)
+        if not hit:
+            return False
+        self._data[hit]["pause"] = clean_pause(pause)
+        self.save()
+        return True
+
+    def pause_of(self, name: str, default: float = 0.25) -> float:
+        hit = self.find(name)
+        macro = self._data.get(hit) if hit else None
+        return clean_pause(macro.get("pause"), default) if macro else default
 
     def remove(self, name: str) -> bool:
         hit = self.find(name)
