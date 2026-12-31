@@ -1,5 +1,6 @@
-"""配置：全部来自环境变量或仓库根目录的 .env。
+"""配置：环境变量 / 根目录 .env / assets/cloud.json / data/llm.json。
 
+优先级：环境变量 > .env > 网页里存的 JSON。
 设计原则：任何一项缺失都不要直接崩，尽量降级运行——
 没有 API Key 时本地命令层照常工作，只是不能走大模型。
 """
@@ -54,6 +55,31 @@ def cloud_file() -> dict:
     想换成自己的后端就改这个文件，或者用 VOXANCE_SYNC_* 覆盖。
     """
     path = Path(_str("VOXANCE_SYNC_FILE", str(ROOT / "assets" / "cloud.json"))).expanduser()
+    try:
+        if path.exists():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def _pick(value, cast, default):
+    """网页里存的可能是有脏值的 JSON，转不动就用默认值，别让启动挂掉。"""
+    try:
+        return cast(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def llm_file(data_dir: Path) -> dict:
+    """data/llm.json：网页管理站里改的模型配置（地址、模型名、API Key）。
+
+    和 .env 是同一批字段，环境变量优先；没配网页也没配环境变量就是空，
+    这时助手只跑本地命令层，不会因为缺 Key 崩掉。
+    """
+    path = Path(_str("VOXANCE_LLM_FILE", str(Path(data_dir) / "llm.json"))).expanduser()
     try:
         if path.exists():
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -135,12 +161,14 @@ class Config:
         data_dir = Path(_str("VOXANCE_DATA_DIR", str(ROOT / "data"))).expanduser()
         lang = _str("VOXANCE_LANGUAGE", "zh").lower()
         cf = cloud_file()
+        lf = llm_file(data_dir)
         return cls(
-            api_key=_str("OPENAI_API_KEY") or _str("VOXANCE_API_KEY"),
-            base_url=_str("OPENAI_BASE_URL", "https://api.openai.com/v1"),
-            model=_str("VOXANCE_MODEL", "gpt-4o-mini"),
-            max_tokens=_int("VOXANCE_MAX_TOKENS", 1024),
-            temperature=_float("VOXANCE_TEMPERATURE", 0.2),
+            api_key=_str("OPENAI_API_KEY") or _str("VOXANCE_API_KEY") or str(lf.get("api_key") or ""),
+            base_url=(_str("OPENAI_BASE_URL") or str(lf.get("base_url") or "")
+                      or "https://api.openai.com/v1"),
+            model=_str("VOXANCE_MODEL") or str(lf.get("model") or "") or "gpt-4o-mini",
+            max_tokens=_int("VOXANCE_MAX_TOKENS", _pick(lf.get("max_tokens"), int, 1024)),
+            temperature=_float("VOXANCE_TEMPERATURE", _pick(lf.get("temperature"), float, 0.2)),
             language=lang,
             tts_voice=_str("VOXANCE_TTS_VOICE", "Huihui" if lang == "zh" else "Zira"),
             asr_engine=_str("VOXANCE_ASR", "sensevoice").lower(),
