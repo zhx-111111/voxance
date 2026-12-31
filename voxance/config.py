@@ -90,6 +90,84 @@ def llm_file(data_dir: Path) -> dict:
     return {}
 
 
+DEFAULT_BASE_URL = "https://api.openai.com/v1"
+DEFAULT_MODEL = "gpt-4o-mini"
+
+
+@dataclass(frozen=True)
+class LLMProfile:
+    """一家服务商的一条通道。多配几条就按顺序用：前一条失联自动换下一条。"""
+    base_url: str
+    model: str
+    api_key: str
+    name: str = ""
+    max_tokens: int = 1024
+    temperature: float = 0.2
+    vision: bool = True          # 能不能读图；不能就按纯文本发，别把截图丢过去白花 token
+
+    @property
+    def label(self) -> str:
+        return self.name or self.base_url.replace("https://", "").split("/")[0] or "模型"
+
+    @property
+    def ready(self) -> bool:
+        return bool(self.api_key and self.model)
+
+
+def _truthy(value, default: bool = True) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() not in ("0", "false", "no", "off", "")
+
+
+def _profile_of(item: dict, fallback_name: str = "") -> LLMProfile | None:
+    """把一条 providers 项（或旧的扁平配置）变成 LLMProfile；缺 key 或 model 就当没填。"""
+    if not isinstance(item, dict):
+        return None
+    model = str(item.get("model") or "").strip()
+    base = str(item.get("base_url") or "").strip() or DEFAULT_BASE_URL
+    key = str(item.get("api_key") or "").strip()
+    if not model and not key:
+        return None
+    return LLMProfile(
+        base_url=base,
+        model=model or DEFAULT_MODEL,
+        api_key=key,
+        name=str(item.get("name") or "").strip() or fallback_name,
+        max_tokens=_pick(item.get("max_tokens"), int, 1024),
+        temperature=_pick(item.get("temperature"), float, 0.2),
+        vision=_truthy(item.get("vision"), True),
+    )
+
+
+def llm_profiles(lf: dict) -> tuple[LLMProfile, ...]:
+    """data/llm.json -> 通道列表。
+
+    新格式是 {"providers": [ {...}, {...} ]}；旧格式是单个扁平对象，
+    读出来当成唯一一条，老配置不用改也能继续用。
+    """
+    raw = lf.get("providers")
+    items: list[dict] = []
+    if isinstance(raw, list) and raw:
+        items = [it for it in raw if isinstance(it, dict)]
+    elif isinstance(lf, dict) and lf:
+        items = [lf]
+    out: list[LLMProfile] = []
+    seen: set[tuple[str, str]] = set()
+    for i, it in enumerate(items):
+        prof = _profile_of(it, f"通道{i + 1}")
+        if prof is None:
+            continue
+        sig = (prof.base_url, prof.model)
+        if sig in seen:
+            continue
+        seen.add(sig)
+        out.append(prof)
+    return tuple(out)
+
+
 def _pause(name: str) -> float:
     """步骤间隔只认两档：0.1 和 0.25（0.25 是默认，白板切换动画够用）。"""
     return 0.1 if abs(_float(name, 0.25) - 0.1) < 1e-6 else 0.25
@@ -151,9 +229,16 @@ class Config:
     startup_say: bool        # 启动时是否用 TTS 应一声，默认关
     apps_file: Path          # 自定义「打开 X」映射
 
+    # ---- 多通道轮转：按顺序试，前一条失联自动换下一条 ----
+    llm_providers: tuple[LLMProfile, ...] = ()
+
     @property
     def llm_enabled(self) -> bool:
-        return bool(self.api_key)
+        return any(p.ready for p in self.llm_providers)
+
+    @property
+    def usable_providers(self) -> tuple[LLMProfile, ...]:
+        return tuple(p for p in self.llm_providers if p.ready)
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -162,13 +247,35 @@ class Config:
         lang = _str("VOXANCE_LANGUAGE", "zh").lower()
         cf = cloud_file()
         lf = llm_file(data_dir)
+        providers = llm_profiles(lf)
+
+        # 环境变量还是老大：给了 Key 就排到第一位，其余照旧当备用
+        env_key = _str("OPENAI_API_KEY") or _str("VOXANCE_API_KEY")
+        env_base = _str("OPENAI_BASE_URL") or _str("VOXANCE_BASE_URL")
+        env_model = _str("VOXANCE_MODEL")
+        if env_key or env_model or env_base:
+            head = LLMProfile(
+                base_url=env_base or (providers[0].base_url if providers else DEFAULT_BASE_URL),
+                model=env_model or (providers[0].model if providers else DEFAULT_MODEL),
+                api_key=env_key or (providers[0].api_key if providers else ""),
+                name="环境变量",
+                max_tokens=_int("VOXANCE_MAX_TOKENS",
+                                providers[0].max_tokens if providers else 1024),
+                temperature=_float("VOXANCE_TEMPERATURE",
+                                    providers[0].temperature if providers else 0.2),
+                vision=True,
+            )
+            rest = tuple(p for p in providers if (p.base_url, p.model) != (head.base_url, head.model))
+            providers = (head,) + rest
+        first = providers[0] if providers else None
+
         return cls(
-            api_key=_str("OPENAI_API_KEY") or _str("VOXANCE_API_KEY") or str(lf.get("api_key") or ""),
-            base_url=(_str("OPENAI_BASE_URL") or str(lf.get("base_url") or "")
-                      or "https://api.openai.com/v1"),
-            model=_str("VOXANCE_MODEL") or str(lf.get("model") or "") or "gpt-4o-mini",
-            max_tokens=_int("VOXANCE_MAX_TOKENS", _pick(lf.get("max_tokens"), int, 1024)),
-            temperature=_float("VOXANCE_TEMPERATURE", _pick(lf.get("temperature"), float, 0.2)),
+            api_key=first.api_key if first else "",
+            base_url=first.base_url if first else (env_base or DEFAULT_BASE_URL),
+            model=first.model if first else (env_model or DEFAULT_MODEL),
+            max_tokens=first.max_tokens if first else _int("VOXANCE_MAX_TOKENS", 1024),
+            temperature=first.temperature if first else _float("VOXANCE_TEMPERATURE", 0.2),
+            llm_providers=providers,
             language=lang,
             tts_voice=_str("VOXANCE_TTS_VOICE", "Huihui" if lang == "zh" else "Zira"),
             asr_engine=_str("VOXANCE_ASR", "sensevoice").lower(),
