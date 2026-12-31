@@ -8,6 +8,9 @@
   2. 模型要调工具就执行，执行完把结果追加回对话再请求一次
   3. 模型给出文字回复就结束
   4. 如果上一步是「点击坐标」，则回传一张新截图，让模型自己校对结果
+
+多通道轮转：data/llm.json 里可以配 providers（几条都行）。每次请求先走「上次成功那条」，
+它超时、限流、报 401 或 5xx 就自动换下一条重发同一轮，全挂才把错误抛给用户。
 """
 from __future__ import annotations
 
@@ -20,7 +23,7 @@ from typing import Any, Callable
 import numpy as np
 
 from . import tools
-from .config import Config
+from .config import Config, LLMProfile
 
 log = logging.getLogger("voxance.llm")
 
@@ -56,10 +59,16 @@ class LLM:
     def __init__(self, cfg: Config, on_speak: Callable[[str], None] | None = None) -> None:
         self.cfg = cfg
         self.on_speak = on_speak or (lambda _t: None)
-        self._client = None
+        self._clients: dict[tuple[str, str, str], Any] = {}
         self._llm_stamp = -1.0   # data/llm.json 的上次修改时间，用来判断要不要重读
+        self._prefer = 0         # 上次成功那条的下标：主用一直好就一直用它
+        self._active: LLMProfile | None = None
 
     # ---------------- 客户端 ----------------
+
+    @staticmethod
+    def _sig(cfg: Config) -> tuple:
+        return tuple((p.base_url, p.model, p.api_key, p.vision) for p in cfg.llm_providers)
 
     def _watch_config(self) -> None:
         """网页管理站改过「AI 模型」这一页就自动换掉客户端，不用重启进程。
@@ -81,21 +90,59 @@ class LLM:
         except Exception as e:
             log.warning("读 model 配置失败，继续用旧的：%s", e)
             return
-        if (new.api_key, new.base_url, new.model) != (self.cfg.api_key, self.cfg.base_url, self.cfg.model):
-            log.info("模型配置已换成：%s @ %s（%s）", new.model, new.base_url,
-                     "有 Key" if new.api_key else "无 Key")
+        if self._sig(new) != self._sig(self.cfg):
+            usable = new.usable_providers
+            log.info("模型通道已更新：%s（%d 条可用）",
+                     " → ".join(p.model for p in usable) or "无", len(usable))
+            if len(usable) != len(self.cfg.usable_providers):
+                self._prefer = 0
         self.cfg = new
-        self._client = None
+        self._clients.clear()
 
-    def _get_client(self):
-        self._watch_config()
-        if self._client is not None:
-            return self._client
-        from openai import OpenAI
+    def _client_for(self, prof: LLMProfile):
+        key = (prof.base_url, prof.model, prof.api_key)
+        client = self._clients.get(key)
+        if client is None:
+            from openai import OpenAI
 
-        self._client = OpenAI(api_key=self.cfg.api_key, base_url=self.cfg.base_url)
-        log.info("LLM: %s @ %s", self.cfg.model, self.cfg.base_url)
-        return self._client
+            client = OpenAI(api_key=prof.api_key, base_url=prof.base_url,
+                            timeout=25.0, max_retries=0)
+            self._clients[key] = client
+            log.info("LLM 通道就绪：%s @ %s", prof.model, prof.base_url)
+        return client
+
+    def _chat(self, messages: list[dict[str, Any]]):
+        """按顺序试通道：上次成功那条先走，失败就换下一条重发同一轮。"""
+        profs = self.cfg.usable_providers
+        if not profs:
+            raise RuntimeError("没有可用的模型通道")
+        start = self._prefer % len(profs)
+        order = [profs[(start + i) % len(profs)] for i in range(len(profs))]
+        errors: list[tuple[LLMProfile, Exception]] = []
+        for prof in order:
+            try:
+                payload = messages if prof.vision else _strip_images(messages)
+                resp = self._client_for(prof).chat.completions.create(
+                    model=prof.model,
+                    messages=payload,  # type: ignore[arg-type]
+                    tools=tools.OPENAI_TOOLS,
+                    tool_choice="auto",
+                    max_tokens=prof.max_tokens,
+                    temperature=prof.temperature,
+                )
+            except Exception as e:
+                errors.append((prof, e))
+                log.warning("通道 %s（%s）失败，换下一条：%s", prof.label, prof.model, e)
+                self._clients.pop((prof.base_url, prof.model, prof.api_key), None)
+                continue
+            if self._active is not None and self._active.model != prof.model:
+                log.info("已从 %s 切到 %s", self._active.model, prof.model)
+            self._active = prof
+            self._prefer = profs.index(prof)
+            return resp
+        if errors:
+            raise errors[0][1]
+        raise RuntimeError("没有可用的模型通道")
 
     @property
     def system_prompt(self) -> str:
@@ -121,16 +168,9 @@ class LLM:
         ]
 
         try:
-            client = self._get_client()
             for step in range(MAX_STEPS):
-                resp = client.chat.completions.create(
-                    model=self.cfg.model,
-                    messages=messages,  # type: ignore[arg-type]
-                    tools=tools.OPENAI_TOOLS,
-                    tool_choice="auto",
-                    max_tokens=self.cfg.max_tokens,
-                    temperature=self.cfg.temperature,
-                )
+                self._watch_config()
+                resp = self._chat(messages)
                 msg = resp.choices[0].message
                 calls = getattr(msg, "tool_calls", None) or []
 
@@ -223,15 +263,33 @@ def _data_uri(jpeg: bytes) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")
 
 
+def _strip_images(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """给看不了图的通道去掉截图，别白花 token、也别被 400 打回。"""
+    out: list[dict[str, Any]] = []
+    for m in messages:
+        content = m.get("content")
+        if isinstance(content, list):
+            keep = [p for p in content if not (isinstance(p, dict) and p.get("type") == "image_url")]
+            if not keep:
+                keep = [{"type": "text", "text": "（这条通道看不到屏幕，按已有信息继续）"}]
+            out.append({**m, "content": keep})
+        else:
+            out.append(m)
+    return out
+
+
 def _friendly_error(exc: Exception, cfg: Config) -> str:
     msg = str(exc)
     low = msg.lower()
     if "401" in low or "invalid api key" in low or "unauthorized" in low:
         return "API Key 不对，去管理站「AI 模型」那一页看一眼，或检查 .env 里的 OPENAI_API_KEY。"
+    if "429" in low or "quota" in low or "rate limit" in low or "余额" in msg:
+        return (f"{cfg.model} 那边限流或没额度了。管理站里配了多条通道的话会自动换下一条，"
+                "都不可用就先换个 Key。")
     if "404" in low and "model" in low:
         return f"这个服务商上没有 {cfg.model} 这个模型，去管理站「AI 模型」页换一个。"
-    if "connect" in low or "timeout" in low:
-        return "连不上模型服务，检查 OPENAI_BASE_URL 和网络。"
+    if "connect" in low or "timeout" in low or "timed out" in low:
+        return "所有模型通道都连不上，检查网络和 OPENAI_BASE_URL。"
     if "image" in low and ("support" in low or "content" in low):
         return f"{cfg.model} 这个模型好像不能读图，换一个能看图的模型，或者用网格点选。"
     return "模型那边出错了，详情看日志。"
