@@ -16,7 +16,7 @@ import time
 
 import numpy as np
 
-from . import apps, tools
+from . import apps, fileindex, macros, tools
 from .audio import Recorder, Transcriber, log_audio_devices, resolve_input_device
 from .config import Config
 from .dictation import AliasTable, is_stop, postprocess
@@ -45,6 +45,10 @@ class VoxanceApp:
     def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
         self.marks = MarkStore(cfg.marks_file)
+        self.macros = macros.MacroStore(cfg.macros_file)
+        self._recording: list[dict] | None = None    # 录制中的步骤
+        self._naming = ""                            # 录完等名字阶段："await" 表示等名字
+        self._pending_steps: list[dict] = []
         self.aliases = AliasTable()
         self._load_aliases()
 
@@ -53,12 +57,15 @@ class VoxanceApp:
         self.transcriber = Transcriber(cfg.asr_engine, cfg.asr_model, cfg.language, cfg.data_dir)
         self.speaker = Speaker(cfg.tts_enabled, cfg.voice_rate, cfg.tts_voice, self._on_speaking)
         self.llm = LLM(cfg)
-        self.router = Router(lambda: self.marks.names(), cfg.stop_phrase)
+        self.router = Router(lambda: self.marks.names(), cfg.stop_phrase,
+                             macro_names=lambda: self.macros.names())
 
         # 标记只留一份：模型层 save_mark 和语音层 mark_click 必须看到同一批点
         tools.set_mark_store(self.marks)
         self.grid = GridOverlay(cfg.grid_cells, grab=tools.grab_screen)
         tools.set_grid_overlay(self._grid_for_llm)
+        tools.set_macro_store(self.macros)
+        tools.set_macro_runner(self._run_macro)
 
         self.wake = None
         if cfg.wake_enabled:
@@ -226,6 +233,18 @@ class VoxanceApp:
         self.hud.done()
 
     def handle_text(self, text: str) -> None:
+        # 录完在等名字：这一句整句当宏名，不再走路由
+        if self._naming == "await":
+            name = (text or "").strip().rstrip("。．.，，")
+            self._naming = ""
+            steps, self._pending_steps = self._pending_steps, []
+            if not name:
+                self._say("没听清名字，宏先不存了。")
+                return
+            self.macros.add(name, steps)
+            self._say(f"存好了，以后说「{name}」就执行这 {len(steps)} 步。")
+            return
+
         intent = self.router.route(text)
         log.info("路由：%s %r", intent.kind, intent.data)
 
@@ -298,6 +317,7 @@ class VoxanceApp:
         self.grid.close()
         time.sleep(0.12)
         tools.call("click_cell", {"index": int(index)})
+        self._record_step("cell", int(index))
 
     def _do_grid_move(self, index) -> None:
         from .targets import cell_center, grid_layout
@@ -309,6 +329,7 @@ class VoxanceApp:
         cols, rows = grid_layout(w, h)
         x, y = cell_center(int(index), cols, rows, w, h)
         tools.call("move_to", {"x": x, "y": y})
+        self._record_step("move", int(index))
 
     def _do_grid_show(self, _data=None) -> None:
         self._show_grid()
@@ -321,10 +342,91 @@ class VoxanceApp:
 
     def _do_mark_click(self, name: str) -> None:
         tools.call("click_mark", {"name": name})
+        self._record_step("mark", name)
 
     def _do_mark_list(self, _data=None) -> None:
         names = self.marks.names()
-        self._say(("标记有：" + "、".join(names[:8])) if names else "还没有标记。")
+        macros = self.macros.names()
+        bits = []
+        bits.append(("标记有：" + "、".join(names[:8])) if names else "还没有标记。")
+        if macros:
+            bits.append("宏有：" + "、".join(macros[:8]))
+        self._say("；".join(bits))
+
+    # ---------------- 宏 ----------------
+
+    def _record_step(self, kind: str, value) -> None:
+        """录制中就把这一步追加进去；没录制时什么都不做。"""
+        if self._recording is None:
+            return
+        self._recording.append({"kind": kind, "value": value})
+        log.info("录制第 %d 步：%s %s", len(self._recording), kind, value)
+
+    def _do_macro_record_start(self, _data=None) -> None:
+        self._recording = []
+        self._naming = ""
+        self._say("开始记，做完说结束录制。")
+
+    def _do_macro_record_stop(self, _data=None) -> None:
+        steps = self._recording or []
+        self._recording = None
+        if not steps:
+            self._say("没记到动作。")
+            return
+        self._pending_steps = steps
+        self._naming = "await"
+        self._say(f"记了 {len(steps)} 步，这组动作叫什么？")
+
+    def _do_macro(self, name: str) -> None:
+        msg, ok = self._run_macro(name)
+        log.info(msg)
+        if ok:
+            self.hud.done()
+        else:
+            self.hud.error()
+            self._say(msg)
+
+    def _run_macro(self, name: str) -> tuple[str, bool]:
+        """回放宏：格子先关遮罩再点，步骤间距 0.25s。"""
+        macro = self.macros.get(name)
+        if not macro:
+            names = "、".join(self.macros.names()[:8]) or "空"
+            return f"没有叫「{name}」的宏。现有：{names}", False
+
+        def do_cell(idx: int) -> None:
+            self._do_grid(idx)
+
+        def do_mark(m: str) -> None:
+            tools.call("click_mark", {"name": m})
+
+        def do_move(idx: int) -> None:
+            self._do_grid_move(idx)
+
+        done = macros.replay(macro["steps"], do_cell, do_mark, do_move)
+        total = len(macro["steps"])
+        if done == total:
+            return f"{name}，{total} 步都做完了。", True
+        return f"{name} 做到第 {done} 步就断了，后面的看日志。", False
+
+    def _do_file_find(self, query: str) -> None:
+        """「找文件 三角函数课件」：唯一命中就打开，多份就报候选。"""
+        hits = fileindex.search(query, limit=3)
+        if not hits:
+            self.hud.error()
+            self._say(f"没找到和「{query}」有关的文件。")
+            return
+        best = fileindex.find_best(query)
+        if best:
+            msg, ok = fileindex.open_path(best["path"])
+            log.info(msg)
+            if ok:
+                self.hud.done()
+                self._say(f"开了{best['name']}。")
+            else:
+                self.hud.error()
+                self._say(msg)
+            return
+        self._say("有这几份，说清楚是哪份：" + "、".join(h["name"] for h in hits))
 
     def _do_open(self, name: str) -> None:
         """「打开浏览器」-> Edge，「打开白板」-> 希沃白板，映射见 apps.py。"""
@@ -332,10 +434,19 @@ class VoxanceApp:
         if ok:
             log.info(msg)
             self.hud.done()
-        else:
-            log.warning(msg)
-            self.hud.error()
-            self._say(msg)
+            return
+        # 应用没命中，再看是不是一份文档（「打开三角函数课件」）
+        best = fileindex.find_best(name)
+        if best:
+            fmsg, fok = fileindex.open_path(best["path"])
+            log.info(fmsg)
+            self.hud.done() if fok else self.hud.error()
+            if not fok:
+                self._say(fmsg)
+            return
+        log.warning(msg)
+        self.hud.error()
+        self._say(msg)
 
     def _do_search(self, q: str) -> None:
         import urllib.parse
