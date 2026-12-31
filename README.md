@@ -174,7 +174,8 @@ python -m voxance
 
 管理站（公网页面，打开即用，不用登录）：<https://tiana-odnq0enxzm7d.pages.dev/>
 
-改快捷多步操作、标记、应用别名、听写别名都在网页上做，**装好的 voxance 会自动对齐**，不用手工搬文件：
+改快捷多步操作、标记、应用别名、听写别名、**AI 模型（接口地址 / 模型名 / API Key）** 都在网页上做，
+**装好的 voxance 会自动对齐**，不用手工搬文件：
 
 **不用手写 `.env`**：这三样已经预置在仓库的 `assets/cloud.json` 里，装完直接就是通的。
 
@@ -188,7 +189,7 @@ python -m voxance
 
 想换后端就改这个文件；想临时覆盖就设 `VOXANCE_SYNC_URL / VOXANCE_SYNC_GATE / VOXANCE_SYNC_TOKEN`（环境变量优先），或者干脆换一个文件 `VOXANCE_SYNC_FILE=某路径`。三项都为空时自动跳过同步，纯本机跑。
 
-- 启动时先拉：云端比本机新就覆盖本地四份 JSON，然后重新载入内存
+- 启动时先拉：云端比本机新就覆盖本地五份 JSON（含 `llm.json`），然后重新载入内存
 - 本机一改（存了新的操作、加了标记）立刻整包推上去，后台线程，不挡下一步
 - 冲突「最后写赢」，不合并；`data/sync.json` 记上次对齐的云端时间
 - 想手工对账：`python scripts/cloud_config.py show / pull / push`（走 HTTP，不装 CLI）
@@ -199,14 +200,15 @@ python -m voxance
 
 ## 换成别的模型
 
-只改 `.env` 这两行，代码不用动：
+两种方式，任选其一：**网页管理站「AI 模型」那一页填完保存**（推荐，落点 `data/llm.json`，本机下一次说话就切过去，不用重启）；
+或者在 `.env` 里改这两行（环境变量优先于网页）：
 
 ```ini
 OPENAI_BASE_URL=https://api.deepseek.com/v1
 VOXANCE_MODEL=deepseek-chat
 ```
 
-常见服务的地址：OpenAI `https://api.openai.com/v1`、DeepSeek `https://api.deepseek.com/v1`、通义千问 `https://dashscope.aliyuncs.com/compatible-mode/v1`、智谱 `https://open.bigmodel.cn/api/paas/v4`、Moonshot `https://api.moonshot.cn/v1`、本地 Ollama `http://127.0.0.1:11434/v1`。
+网页那页自带 OpenAI / DeepSeek / 通义 / 智谱 / Ollama 一键填地址和模型名。常见服务的地址：OpenAI `https://api.openai.com/v1`、DeepSeek `https://api.deepseek.com/v1`、通义千问 `https://dashscope.aliyuncs.com/compatible-mode/v1`、智谱 `https://open.bigmodel.cn/api/paas/v4`、Moonshot `https://api.moonshot.cn/v1`、本地 Ollama `http://127.0.0.1:11434/v1`。
 
 ⚠️ **DeepSeek 这类纯文本模型能跑，但不能「看着屏幕点坐标」**——按坐标点击的多模态链路需要能读图的模型（`gpt-4o-mini`、`qwen-vl-max`、`glm-4v` 等）。用纯文本模型时，网格、标记、固定短语这些本地能力照常可用，只是「点击某个按钮」这类要靠视觉的任务会失败。
 
