@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
@@ -56,10 +57,38 @@ class LLM:
         self.cfg = cfg
         self.on_speak = on_speak or (lambda _t: None)
         self._client = None
+        self._llm_stamp = -1.0   # data/llm.json 的上次修改时间，用来判断要不要重读
 
     # ---------------- 客户端 ----------------
 
+    def _watch_config(self) -> None:
+        """网页管理站改过「AI 模型」这一页就自动换掉客户端，不用重启进程。
+
+        每次处理指令顺手 stat 一下 data/llm.json；文件没变就什么都不做。
+        """
+        try:
+            path = Path(self.cfg.data_dir) / "llm.json"
+            stamp = path.stat().st_mtime if path.exists() else 0.0
+        except Exception:
+            return
+        if stamp == self._llm_stamp:
+            return
+        self._llm_stamp = stamp
+        if not stamp:
+            return
+        try:
+            new = Config.from_env()
+        except Exception as e:
+            log.warning("读 model 配置失败，继续用旧的：%s", e)
+            return
+        if (new.api_key, new.base_url, new.model) != (self.cfg.api_key, self.cfg.base_url, self.cfg.model):
+            log.info("模型配置已换成：%s @ %s（%s）", new.model, new.base_url,
+                     "有 Key" if new.api_key else "无 Key")
+        self.cfg = new
+        self._client = None
+
     def _get_client(self):
+        self._watch_config()
         if self._client is not None:
             return self._client
         from openai import OpenAI
@@ -82,6 +111,7 @@ class LLM:
 
     def handle(self, text: str, screenshot: np.ndarray | None = None) -> str:
         """处理一句自然语言。返回给用户念的短回复。"""
+        self._watch_config()
         if not self.cfg.llm_enabled:
             return "没配置 API Key，只能执行本地快捷命令。"
 
@@ -197,9 +227,9 @@ def _friendly_error(exc: Exception, cfg: Config) -> str:
     msg = str(exc)
     low = msg.lower()
     if "401" in low or "invalid api key" in low or "unauthorized" in low:
-        return "API Key 不对，检查一下 .env 里的 OPENAI_API_KEY。"
+        return "API Key 不对，去管理站「AI 模型」那一页看一眼，或检查 .env 里的 OPENAI_API_KEY。"
     if "404" in low and "model" in low:
-        return f"这个服务商上没有 {cfg.model} 这个模型，换一个 VOXANCE_MODEL。"
+        return f"这个服务商上没有 {cfg.model} 这个模型，去管理站「AI 模型」页换一个。"
     if "connect" in low or "timeout" in low:
         return "连不上模型服务，检查 OPENAI_BASE_URL 和网络。"
     if "image" in low and ("support" in low or "content" in low):
