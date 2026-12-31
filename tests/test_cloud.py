@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from voxance import cloud  # noqa: E402
+from voxance.config import Config  # noqa: E402
 
 
 class FakeResp:
@@ -143,6 +145,45 @@ class TestSync(Base):
         self.net([{"ok": False, "error": "token 不对"}])
         with self.assertRaises(RuntimeError):
             self.c.fetch()
+
+
+class TestConfigFallback(unittest.TestCase):
+    """仓库里 assets/cloud.json 兜底：新机器不用手写 .env 也能通。"""
+
+    KEYS = ("VOXANCE_SYNC_URL", "VOXANCE_SYNC_GATE", "VOXANCE_SYNC_TOKEN",
+            "VOXANCE_SYNC_FILE")
+
+    def setUp(self):
+        self.saved = {k: os.environ.pop(k, None) for k in self.KEYS}
+        self.tmp = tempfile.TemporaryDirectory()
+        self.file = Path(self.tmp.name) / "cloud.json"
+        self.file.write_text(json.dumps({"url": "https://u.test", "gate": "g", "token": "t"}),
+                             encoding="utf-8")
+        os.environ["VOXANCE_SYNC_FILE"] = str(self.file)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+        for k in self.KEYS:
+            os.environ.pop(k, None)
+            if self.saved.get(k) is not None:
+                os.environ[k] = self.saved[k]
+
+    def test_reads_file(self):
+        cfg = Config.from_env()
+        self.assertEqual(cfg.sync_url, "https://u.test")
+        self.assertEqual(cfg.sync_gate, "g")
+        self.assertEqual(cfg.sync_token, "t")
+        self.assertTrue(cloud.Cloud(cfg.sync_url, cfg.sync_token, self.tmp.name, cfg.sync_gate).enabled)
+
+    def test_env_wins(self):
+        os.environ["VOXANCE_SYNC_URL"] = "https://env.test"
+        self.assertEqual(Config.from_env().sync_url, "https://env.test")
+
+    def test_missing_file_is_silent(self):
+        os.environ["VOXANCE_SYNC_FILE"] = str(Path(self.tmp.name) / "nope.json")
+        cfg = Config.from_env()
+        self.assertEqual(cfg.sync_url, "")
+        self.assertFalse(cloud.Cloud(cfg.sync_url, cfg.sync_token, self.tmp.name).enabled)
 
 
 if __name__ == "__main__":
