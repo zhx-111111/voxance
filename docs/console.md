@@ -20,14 +20,28 @@
 
 都是同一结构的 JSON，所以网页上编辑和本机文件完全对等，不做字段转换。
 
-## 「AI 模型」这一页
+## 「AI 模型」这一页：多通道轮转
 
-以前换模型要改 `.env` 再重启；现在网页上填就行，落点是 `data/llm.json`：
+以前换模型要改 `.env` 再重启；现在网页上填就行，落点是 `data/llm.json`，而且可以配**多条通道**：
 
-- 优先级：环境变量 > `.env` > 网页里存的 `data/llm.json`（所以 `.env` 里写过就还是它说了算）
-- 生效时机：本机每次处理指令前会 stat 一下 `data/llm.json`，变了就换掉客户端——不用重启进程
-- 页面上有 OpenAI / DeepSeek / 通义 / 智谱 / Ollama 一键填 `base_url` + `model`，Key 默认打码，点「显示」才明文
-- 要「按坐标点屏幕」必须选能读图的模型（`gpt-4o-mini` / `qwen-vl-max` / `glm-4v`），纯文本模型只能跑本地命令层
+```json
+{"providers": [
+  {"name": "智谱 GLM（免费·看图）", "base_url": "https://open.bigmodel.cn/api/paas/v4",
+   "model": "glm-4.6v-flash", "api_key": "填你的", "vision": true, "max_tokens": 1024, "temperature": 0.2},
+  {"name": "Agnes（免费·看图）", "base_url": "https://apihub.agnes-ai.com/v1",
+   "model": "agnes-2.5-flash", "api_key": "填你的", "vision": true, "max_tokens": 1024, "temperature": 0.2}
+]}
+```
+
+- 顺序就是优先级：**主力通道**超时 / 限流 / 报 401 / 5xx，就自动换下一条重发同一轮；上次成功那条下次优先，主用一直好就一直在主用
+- 全挂才回一句人话（比如「所有模型通道都连不上」「429 限流」），不会把整个助手卡死
+- 每条可以勾「能看图」：不勾的通道不会收到截图（省 token，也避免纯文本模型被 400 打回）
+- 旧的单条扁平配置（只有 `base_url` / `model` / `api_key`）会自动当成第一条通道，老配置不用手改
+- 优先级：环境变量 > `.env` > 网页里存的 `data/llm.json`；`.env` 里给了 Key 就排到第一位，其余当备用
+- 生效时机：本机每次处理指令前 stat 一下 `data/llm.json`，变了就换客户端——不用重启进程
+- 页面上 OpenAI / DeepSeek / 通义 / 智谱 / Ollama 的预设按钮会填到**当前那张卡**，Key 默认打码，点「显示」才明文
+- 要「按坐标点屏幕」必须选能看图的模型；免费又能看图的：智谱 `glm-4.6v-flash`（128K）、`glm-4v-flash`、
+  `glm-4.1v-thinking-flash`（64K，带思考链），Agnes 的 `agnes-2.5-flash` / `agnes-2.0-flash`
 - Key 存在你自己的云端库里，这个页面能读到它——别把网址发给别人
 
 ## 它是怎么自动同步的
@@ -74,7 +88,7 @@ python scripts/cloud_config.py push                # 本机 -> 云端
 
 ## 以前踩过的坑：CONNECT_TLS
 
-早先想用 `tiana sqlite shell` 直接改库，在这台机器上恒报
+早先想用 `tiana sqlite shell` 直接改库，在这台机上恒报
 
 ```
 {"code":"CONNECT_TLS","message":"TLS handshake or certificate verification failed"}
