@@ -2,7 +2,7 @@
 //
 // 两个接口：
 //
-//	GET  /state  取回 {items:{macros,marks,apps,aliases}, updated_at}
+//	GET  /state  取回 {items:{macros,marks,apps,aliases,llm}, updated_at}
 //	POST /state  写入 {items:{...}}，逐键 upsert，updated_at 由服务端打
 //
 // 鉴权只有一道：请求头 X-Voxance-Token 必须等于参数 SYNC_TOKEN 里的值。
@@ -27,11 +27,14 @@ import (
 	"github.com/tianacloud/sdk-go/function"
 )
 
+// llm 是网页「AI 模型」那一页的落点（base_url / model / api_key 等），
+// 本机拿它当 data/llm.json，环境变量优先。
 var allowedKeys = map[string]bool{
 	"macros":  true,
 	"marks":   true,
 	"apps":    true,
 	"aliases": true,
+	"llm":     true,
 }
 
 type payload struct {
