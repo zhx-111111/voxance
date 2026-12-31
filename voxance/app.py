@@ -20,6 +20,7 @@ from . import apps, tools
 from .audio import Recorder, Transcriber, log_audio_devices, resolve_input_device
 from .config import Config
 from .dictation import AliasTable, is_stop, postprocess
+from .grid import GridOverlay
 from .hud import Hud
 from .llm import LLM
 from .router import Router
@@ -53,6 +54,11 @@ class VoxanceApp:
         self.speaker = Speaker(cfg.tts_enabled, cfg.voice_rate, cfg.tts_voice, self._on_speaking)
         self.llm = LLM(cfg)
         self.router = Router(lambda: self.marks.names(), cfg.stop_phrase)
+
+        # 标记只留一份：模型层 save_mark 和语音层 mark_click 必须看到同一批点
+        tools.set_mark_store(self.marks)
+        self.grid = GridOverlay(cfg.grid_cells, grab=tools.grab_screen)
+        tools.set_grid_overlay(self._grid_for_llm)
 
         self.wake = None
         if cfg.wake_enabled:
@@ -115,7 +121,7 @@ class VoxanceApp:
                 self.wake.stop()
         except Exception:
             pass
-        for fn in (self.hud.stop, self.speaker.stop, self.recorder.stop):
+        for fn in (self.grid.stop, self.hud.stop, self.speaker.stop, self.recorder.stop):
             try:
                 fn()
             except Exception:
@@ -288,10 +294,16 @@ class VoxanceApp:
         self._say("截好了，" + path.name)
 
     def _do_grid(self, index) -> None:
+        # 先关掉遮罩再点，否则模拟点击会落在网格窗自己身上
+        self.grid.close()
+        time.sleep(0.12)
         tools.call("click_cell", {"index": int(index)})
 
     def _do_grid_move(self, index) -> None:
         from .targets import cell_center, grid_layout
+
+        self.grid.close()
+        time.sleep(0.12)
 
         w, h = tools.screen_size()
         cols, rows = grid_layout(w, h)
@@ -341,6 +353,7 @@ class VoxanceApp:
         tools.call("scroll", {"amount": sign * n})
 
     def _do_stop(self, _data=None) -> None:
+        self.grid.close()
         self.router.reset()
 
     def _do_dictation_start(self, _data=None) -> None:
@@ -352,55 +365,16 @@ class VoxanceApp:
     # ================================================================ 网格界面
 
     def _show_grid(self) -> None:
-        """全屏半透明网格 + 编号。点屏幕或 8 秒后关闭。"""
-        try:
-            import tkinter as tk
-            from PIL import Image, ImageTk
-        except Exception as e:
-            log.warning("没有 tkinter，网格不可用：%s", e)
+        """显示编号网格。非阻塞：窗口在自己线程里，主线程继续听。"""
+        if not self.grid.show():
             self.router.reset()
-            return
+            self._say("网格打不开，直接说「点一下 编号」吧。")
 
-        shot = tools.grab_screen()
-        w, h = tools.screen_size()
-        from .targets import cell_center, grid_layout
-
-        cols, rows = grid_layout(w, h, self.cfg.grid_cells)
-
-        root = tk.Tk()
-        root.overrideredirect(True)
-        root.attributes("-topmost", True)
-        root.geometry(str(w) + "x" + str(h) + "+0+0")
-        root.attributes("-alpha", 0.55)
-        canvas = tk.Canvas(root, width=w, height=h, highlightthickness=0)
-        canvas.pack()
-
-        if shot is not None:
-            img = Image.fromarray(shot)
-            img.thumbnail((w, h))
-            photo = ImageTk.PhotoImage(img)
-            canvas.create_image(w // 2, h // 2, image=photo)
-            root._photo = photo
-
-        for r in range(rows):
-            for c in range(cols):
-                idx = r * cols + c + 1
-                x, y = cell_center(idx, cols, rows, w, h)
-                cw, ch = w / cols, h / rows
-                canvas.create_rectangle(x - cw / 2, y - ch / 2, x + cw / 2, y + ch / 2,
-                                        outline="#39d0ff", width=1)
-                if cw > 30 and ch > 22:
-                    canvas.create_text(x, y, text=str(idx), fill="#f2fbff",
-                                       font=("Consolas", max(7, int(min(cw, ch) / 3))))
-
-        def close(_e=None):
-            root.destroy()
-
-        canvas.bind_all("<Escape>", close)
-        canvas.bind_all("<Button-1>", close)
-        root.after(0, root.focus_force)
-        root.after(8000, close)
-        root.mainloop()
+    def _grid_for_llm(self) -> str:
+        """模型调 show_grid 工具时走这里：真的把网格画出来。"""
+        if self.grid.show():
+            return "网格已经显示在屏幕上，请让用户报编号，然后用 click_cell 点那个格子。"
+        return "网格界面没起来（没有图形环境），请改用坐标点击或 click_mark。"
 
     # ================================================================ 听写
 
