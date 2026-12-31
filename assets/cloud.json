@@ -2,5 +2,5 @@
  "_说明": "本机与网页管理站共用的云端配置。留空就是纯本机；填了 voxance 启动时会自动对上。环境变量优先于这里。",
  "url": "https://ep-4qjbr7x7szn9mr0tmt79wnpsbs.ep.tianacloud.com",
  "gate": "tia_1vAz5Hs2sjZQZIlPi8-sqOTQSRZGCCdYOsz727YscPVM",
- "token": "84f45c3332c12a6647c04337c6191285f1e58ed2aa7aaabb"
+ "token": "seewo-9127-xixi"
 }
