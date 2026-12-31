@@ -1,4 +1,4 @@
-"""宏（连续点击录制 / 回放）的单测 + 路由层对宏名的识别。"""
+"""快捷多步操作（录制 / 回放 / 间隔档位）的单测 + 路由层对其名字的识别。"""
 from __future__ import annotations
 
 import json
@@ -139,6 +139,50 @@ class TestRecordingBuffer(unittest.TestCase):
         f.record("cell", 143)
         f.record("cell", 154)
         self.assertEqual([s["value"] for s in f._recording], [143, 154])
+
+
+class TestPause(unittest.TestCase):
+    """间隔只认 0.1 / 0.25 两档，别的值一律回到 0.25。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = macros.MacroStore(Path(self.tmp.name) / "macros.json")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_default_is_quarter(self):
+        self.store.add("两步", STEPS)
+        self.assertEqual(self.store.get("两步")["pause"], 0.25)
+
+    def test_fast_tier_roundtrip(self):
+        self.store.add("快两步", STEPS, 0.1)
+        self.assertEqual(self.store.pause_of("快两步"), 0.1)
+        data = json.loads(self.store.path.read_text(encoding="utf-8"))
+        self.assertEqual(data["快两步"]["pause"], 0.1)
+
+    def test_stray_value_falls_back(self):
+        self.assertEqual(macros.clean_pause(0.15), 0.25)
+        self.assertEqual(macros.clean_pause("abc"), 0.25)
+        self.assertEqual(macros.clean_pause(None, 0.1), 0.1)
+
+    def test_set_pause(self):
+        self.store.add("改档", STEPS)
+        self.assertTrue(self.store.set_pause("改 档", 0.1))
+        self.assertEqual(self.store.pause_of("改档"), 0.1)
+        self.assertFalse(self.store.set_pause("没这条", 0.1))
+
+    def test_replay_uses_given_pause(self):
+        slept = []
+        macros.replay(STEPS, lambda i: None, lambda n: None, lambda i: None,
+                      pause=0.1, sleep=slept.append)
+        self.assertEqual(slept, [0.1])
+
+    def test_replay_without_pause_does_not_sleep(self):
+        slept = []
+        macros.replay(STEPS, lambda i: None, lambda n: None, lambda i: None,
+                      pause=0.0, sleep=slept.append)
+        self.assertEqual(slept, [])
 
 
 if __name__ == "__main__":
