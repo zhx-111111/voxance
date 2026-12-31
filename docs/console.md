@@ -40,15 +40,26 @@ voxance（Windows）  --HTTP /state-->  Go 后端  -->  SQLite kv 表  <--浏览
 
 - 后端：`fn-FlMtjaajFfA3Xg4d2cmWSulR`，地址 `https://ep-4qjbr7x7szn9mr0tmt79wnpsbs.ep.tianacloud.com`
 - 两个接口：`GET /state` 读五份、`POST /state` 覆盖式写入（服务端打 `updated_at`）
-- 鉴权两道：网关层 `Authorization: Bearer <Function Token>`（后端实例令牌），业务层 `X-Voxance-Token`（参数 `SYNC_TOKEN`）
+- 鉴权两道：网关层 `Authorization: Bearer <Function Token>`（后端实例令牌），业务层 `X-Voxance-Token`（参数 `SYNC_TOKEN`，**同一个值也是网页的进入密码**）
 - 地址和两把令牌已写在仓库的 `assets/cloud.json`，装完即通；环境变量 `VOXANCE_SYNC_URL / VOXANCE_SYNC_GATE / VOXANCE_SYNC_TOKEN` 优先，`VOXANCE_SYNC_FILE` 可换文件
-- 网页端同样写在 `voxance-console/src/config.js`（`BACKEND / GATE / SYNC`），页面直连同一个后端
+- 网页端只留 `voxance-console/src/config.js` 的 `BACKEND / GATE`（网关令牌）；业务口令不写在页面里，
+  用户打开页面先输密码，输对了才作为 `X-Voxance-Token` 发请求（后端对不上就 401）
 
 同步时机：启动先拉（云端 `updated_at` 比本机记的新才覆盖，五份一起，含 `llm.json`）；本机存了新的
 快捷多步操作或加了标记就整包推。冲突按「最后写赢」，不合并。
 
 **新机器上装好就能同步**：地址与两把令牌都在仓库的 `assets/cloud.json`，不需要改 `.env`；
 装完第一次启动就会把云端那五份拉下来。
+
+## 网页的进入密码
+
+管理站不是谁拿到网址都能改 —— 打开先出锁屏，密码就是后端参数 `SYNC_TOKEN` 的值，
+也就是 `assets/cloud.json` 的 `token`（Windows 那台机器用的同一个值）。
+
+- 输对一次后密码存在浏览器 `localStorage`（键 `voxance.pw`），下次直接进；右上角「退出」清掉重回锁屏
+- 进去后点右上角「密码」能看当前这一个（默认打码，可「显示」/「复制」）
+- 换密码 = 改后端密钥值，然后**两端一起换**：`assets/cloud.json` 的 `token` 也要同步改，否则 Windows 端 401
+- 改密钥后暖实例仍缓存旧值，需要冷启动一次（`tiana function disable` + `enable`，或重新发布一个新构建）
 
 ## 手工对账
 
