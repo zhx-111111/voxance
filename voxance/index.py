@@ -31,7 +31,9 @@ from typing import Any, Iterable
 
 log = logging.getLogger("voxance.index")
 
-INDEX_PATH = Path(__file__).resolve().parent.parent / "data" / "apps-index.json"
+from . import paths as _paths
+
+INDEX_PATH = _paths.data_dir() / "apps-index.json"
 
 # 开始菜单里这些条目不是「应用」，扫进来只会干扰匹配
 NOISE = (
