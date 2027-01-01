@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     把 voxance 打成 MSIX：可直接提交微软商店，也可本机侧载调试。
 
@@ -17,6 +17,11 @@
     包标识 Publisher，必须是完整 DN 串（CN=...）。本机侧载用自签证书的主体；
     **提交商店必须换成 Partner Center 分配的那个**，照抄，别手打。
 
+.PARAMETER IdentityFile
+    从 JSON 文件读身份三件套（identity_name / publisher / publisher_display_name）。
+    不传就用 packaging\identity.json（存在才读）；再没有才用本机占位值 Voxance.Local。
+    提交商店时把 Partner Center「应用标识」页那三个值抄进这个文件，只抄一次，之后每次出包都不用再打。
+
 .PARAMETER NoStartupTask
     把清单里 windows.startupTask 那一段去掉。开机自启在商店审核里是敏感项，
     报错或问询时用这个开关出个不带自启的包。
@@ -29,17 +34,21 @@
     .\packaging\build-msix.ps1 -SelfSign -Install
 
 .EXAMPLE
-    # 出商店提交包：把 Partner Center 那两个值换成你自己的
-    .\packaging\build-msix.ps1 -Version 1.0.0.0 `
-        -IdentityName 12345ABCDE.voxance -Publisher "CN=0A1B2C3D-...." `
-        -PublisherDisplayName "zhx"
+    # 出商店提交包：身份三件套已经写进 packaging\identity.json
+    .\packaging\build-msix.ps1 -Version 1.0.0.0
+
+.EXAMPLE
+    # 不写文件，直接传参
+    .\packaging\build-msix.ps1 -IdentityName 12345ABCDE.voxance `
+        -Publisher "CN=0A1B2C3D-...." -PublisherDisplayName "zhx"
 #>
 [CmdletBinding()]
 param(
     [string]$Version = "",
-    [string]$IdentityName = "Voxance.Local",
-    [string]$Publisher = "CN=Voxance.Local",
-    [string]$PublisherDisplayName = "voxance",
+    [string]$IdentityName = "",
+    [string]$Publisher = "",
+    [string]$PublisherDisplayName = "",
+    [string]$IdentityFile = "",
     [ValidateSet("x64", "arm64")]
     [string]$Arch = "x64",
     [switch]$SelfSign,
@@ -66,11 +75,34 @@ $parts = @($Version.Split("."))
 while ($parts.Count -lt 4) { $parts += "0" }
 $msixVersion = ($parts[0..3] -join ".")
 
+# ---------------------------------------------------------------- 身份（Partner Center 三件套）
+# 这三个值手打最容易出错，报「清单标识不匹配」，所以支持写进一个 JSON 只抄一次。
+$idPath = if ($IdentityFile) { $IdentityFile } else { Join-Path $root "packaging\identity.json" }
+$idSource = "参数"
+if (Test-Path $idPath) {
+    try {
+        $id = Get-Content $idPath -Raw | ConvertFrom-Json
+    } catch {
+        Warn "读不了 $idPath（JSON 格式不对）：$($_.Exception.Message)"
+        exit 1
+    }
+    if (-not $IdentityName -and $id.identity_name) { $IdentityName = [string]$id.identity_name }
+    if (-not $Publisher -and $id.publisher) { $Publisher = [string]$id.publisher }
+    if (-not $PublisherDisplayName -and $id.publisher_display_name) {
+        $PublisherDisplayName = [string]$id.publisher_display_name
+    }
+    if ($id.identity_name -or $id.publisher) { $idSource = (Split-Path $idPath -Leaf) }
+}
+if (-not $IdentityName) { $IdentityName = "Voxance.Local" }
+if (-not $Publisher) { $Publisher = "CN=Voxance.Local" }
+if (-not $PublisherDisplayName) { $PublisherDisplayName = "voxance" }
+
 Step "voxance MSIX 打包"
 Info "版本      $msixVersion"
 Info "Identity  $IdentityName"
 Info "Publisher $Publisher"
 Info "架构      $Arch"
+Info "身份来源  $idSource"
 
 # ---------------------------------------------------------------- 工具链
 Step "检查工具链"
@@ -228,8 +260,12 @@ Info "产物 $($file.FullName)"
 Info "大小 $([math]::Round($file.Length / 1MB, 1)) MB"
 Info ""
 Info "本机侧载：加 -SelfSign -Install"
-Info "提交商店：这个 .msix 直接上传 Partner Center（它会自己重签），"
-Info "          但 IdentityName 与 Publisher 必须换成它分配给你的值，否则报标识不匹配。"
+if ($IdentityName -eq "Voxance.Local" -and $Publisher -eq "CN=Voxance.Local") {
+    Warn "现在用的是本机占位身份（Voxance.Local），提交商店会被判「标识不匹配」"
+    Warn "把 Partner Center「应用标识」页的三个值抄进 packaging\identity.json 再出一次包："
+    Warn "  { \"identity_name\": \"12345ABCDE.voxance\", \"publisher\": \"CN=...\", \"publisher_display_name\": \"zhx\" }"
+}
+Info "提交商店：这个 .msix 直接上传 Partner Center（它会自己重签）。"
 if (-not $NoStartupTask) {
     Info "开机自启在包里是 Enabled=`"false`"，用户需要在 设置 -> 应用 -> 启动 里自己打开。"
 }
