@@ -185,7 +185,7 @@ python scripts/enroll_speaker.py --clear  # 换人 / 换麦克风
 ```
 
 - 首次会下 CAM++ 中文说话人向量模型（约 27MB、192 维），之后离线比对，不联网
-- 开关和阈值在管理站「声纹」页，可随云同步；**模板只留在本机**——换支麦克风向量就不一样，跨设备传只会误拒
+- 开关和阈值在管理站「声纹」标签里（和别的设置同一页，点标签切），可随云同步；**模板只留在本机**——换支麦克风向量就不一样，跨设备传只会误拒
 - 默认阈值 0.62：本人一般 0.7 以上，别人一般 0.4 以下。老被拒往 0.55 调，偶尔放人进来往 0.68 调
 - 没开、没注册、模型没就绪，一律放行并把原因写日志——环境没准备好不该把你挡在门外
 - 拦不住「录你的声音回放」：这里没有活体检测，别当密码或支付凭据
@@ -200,7 +200,7 @@ python scripts/enroll_speaker.py --clear  # 换人 / 换麦克风
 你：（30 秒内）返回       ← 继续
 ```
 
-- 窗口时长在「声纹」页调（5~120 秒，默认 30）
+- 窗口时长在「声纹」标签里调（5~120 秒，默认 30）
 - **只有确认是本人**才给这个窗口；别人喊一次被拦下，说一句就结束，下一句必须重新唤醒
 - 没开声纹（或没注册）就是老规矩：每句都要先喊唤醒词
 - 它念回复时先等念完再开麦，不会把自己的话录进去
@@ -216,7 +216,7 @@ python scripts/enroll_speaker.py --clear  # 换人 / 换麦克风
 
 ## 识别热词：听错的词换成对的
 
-「板中板」常被听成「板中班」。热词表就是一张替换表，在管理站「识别热词」页填，
+「板中板」常被听成「板中班」。热词表就是一张替换表，在管理站「识别热词」标签里填，
 **本机每 45 秒对一次云端**，改完不用重启：
 
 | 听到 | 换成 |
@@ -232,7 +232,8 @@ python scripts/enroll_speaker.py --clear  # 换人 / 换麦克风
 
 管理站（公网页面，打开即用，不用登录）：<https://tiana-odnq0enxzm7d.pages.dev/>
 
-改快捷多步操作、标记、应用别名、听写别名、**AI 模型（接口地址 / 模型名 / API Key）**、**识别热词**、**声纹开关**都在网页上做，
+八个标签全在同一页里（不再有跳出去的单独页面）：快捷多步操作、标记、应用别名、听写别名、**识别热词**、**声纹**、
+**AI 模型（接口地址 / 模型名 / API Key）**、导入导出 —— 都在网页上做，
 **装好的 voxance 会自动对齐**，不用手工搬文件：
 
 **不用手写 `.env`**：这三样已经预置在仓库的 `assets/cloud.json` 里，装完直接就是通的。
@@ -258,7 +259,7 @@ python scripts/enroll_speaker.py --clear  # 换人 / 换麦克风
 
 ## 换成别的模型
 
-两种方式，任选其一：**网页管理站「AI 模型」那一页填完保存**（推荐，落点 `data/llm.json`，本机下一次说话就切过去，不用重启）；
+两种方式，任选其一：**网页管理站「AI 模型」那个标签填完保存**（推荐，落点 `data/llm.json`，本机下一次说话就切过去，不用重启）；
 或者在 `.env` 里改这两行（环境变量优先于网页）：
 
 ```ini
@@ -266,7 +267,7 @@ OPENAI_BASE_URL=https://api.deepseek.com/v1
 VOXANCE_MODEL=deepseek-chat
 ```
 
-网页那页自带 OpenAI / DeepSeek / 通义 / 智谱 / Ollama 一键填地址和模型名。常见服务的地址：OpenAI `https://api.openai.com/v1`、DeepSeek `https://api.deepseek.com/v1`、通义千问 `https://dashscope.aliyuncs.com/compatible-mode/v1`、智谱 `https://open.bigmodel.cn/api/paas/v4`、Moonshot `https://api.moonshot.cn/v1`、本地 Ollama `http://127.0.0.1:11434/v1`。
+网页那儿自带 OpenAI / DeepSeek / 通义 / 智谱 / Ollama 一键填地址和模型名。常见服务的地址：OpenAI `https://api.openai.com/v1`、DeepSeek `https://api.deepseek.com/v1`、通义千问 `https://dashscope.aliyuncs.com/compatible-mode/v1`、智谱 `https://open.bigmodel.cn/api/paas/v4`、Moonshot `https://api.moonshot.cn/v1`、本地 Ollama `http://127.0.0.1:11434/v1`。
 
 ⚠️ **DeepSeek 这类纯文本模型能跑，但不能「看着屏幕点坐标」**——按坐标点击的多模态链路需要能读图的模型（`gpt-4o-mini`、`qwen-vl-max`、`glm-4v` 等）。用纯文本模型时，网格、标记、固定短语这些本地能力照常可用，只是「点击某个按钮」这类要靠视觉的任务会失败。
 
