@@ -34,6 +34,11 @@ Windows 桌面语音助手。喊一声「希沃希沃」或「seewo seewo」（�
 
 ## 安装（Windows 10/11）
 
+三种装法，按省事程度排：**商店版**（见下方「装进 Microsoft Store（MSIX）」，不用装 Python）→
+**本机打包 MSIX 侧载**（同一步骤，自己签名）→ **源码运行**（改代码方便，适合现在这样边改边试）。
+
+源码方式：
+
 ```powershell
 git clone https://github.com/zhx-111111/voxance.git
 cd voxance
@@ -86,6 +91,7 @@ python -m voxance
 - `Ctrl+Alt+Space`：说话（说完自动断句）
 - `Ctrl+Alt+D`：听写（说完直接把文字打到光标处）
 - 开了 `VOXANCE_WAKE=on` 就直接喊「希沃希沃」或「seewo seewo」
+- 装成 MSIX 后没有控制台，`voxance --paths` 看目录、`voxance --prepare` 下模型 |
 
 ### 屏幕提示条
 
@@ -184,6 +190,9 @@ python scripts/enroll_speaker.py --test   # 录一句只打分，不改模板
 python scripts/enroll_speaker.py --clear  # 换人 / 换麦克风
 ```
 
+（装的是商店版、机器上没有 Python 时，等价命令是 `voxance --enroll-speaker`，参数一样：
+`--test`、`--clear`。两条路走的是同一份实现。）
+
 - 首次会下 CAM++ 中文说话人向量模型（约 27MB、192 维），之后离线比对，不联网
 - 开关和阈值在管理站「声纹」标签里（和别的设置同一页，点标签切），可随云同步；**模板只留在本机**——换支麦克风向量就不一样，跨设备传只会误拒
 - 默认阈值 0.62：本人一般 0.7 以上，别人一般 0.4 以下。老被拒往 0.55 调，偶尔放人进来往 0.68 调
@@ -270,6 +279,38 @@ VOXANCE_MODEL=deepseek-chat
 网页那儿自带 OpenAI / DeepSeek / 通义 / 智谱 / Ollama 一键填地址和模型名。常见服务的地址：OpenAI `https://api.openai.com/v1`、DeepSeek `https://api.deepseek.com/v1`、通义千问 `https://dashscope.aliyuncs.com/compatible-mode/v1`、智谱 `https://open.bigmodel.cn/api/paas/v4`、Moonshot `https://api.moonshot.cn/v1`、本地 Ollama `http://127.0.0.1:11434/v1`。
 
 ⚠️ **DeepSeek 这类纯文本模型能跑，但不能「看着屏幕点坐标」**——按坐标点击的多模态链路需要能读图的模型（`gpt-4o-mini`、`qwen-vl-max`、`glm-4v` 等）。用纯文本模型时，网格、标记、固定短语这些本地能力照常可用，只是「点击某个按钮」这类要靠视觉的任务会失败。
+
+---
+
+## 装进 Microsoft Store（MSIX）
+
+源码版要装 Python、要留一个黑窗口；商店版都不用。同一份代码打成 MSIX，
+`FullTrust` 方式运行（全局热键、模拟点击、读屏、SAPI 这些必须出沙箱能力），
+数据改落 `%LOCALAPPDATA%\voxance\`（包内目录只读，写不进去）。
+
+Windows 上三步（机器上要有 Python 3.11+ 与 .NET/Windows SDK 的 `makeappx`/`signtool`）：
+
+```powershell
+python -m pip install -r requirements.txt pyinstaller
+python packaging\make_assets.py                    # 23 个图标，纯 Pillow 画
+powershell -ExecutionPolicy Bypass -File packaging\build-msix.ps1 -SelfSign -Install
+```
+
+- `-SelfSign` 生成开发证书（`build\msix\dev-cert.pfx`，密码 `voxance`）并签好，`-Install` 顺手侧载
+- 出提交包用 `-SkipBuild` 复用已有冻结产物；版本四段递增，`-Version 0.1.1.0`
+- 模型不进包（识别 230MB + 声纹 27MB），装完先跑一次 `voxance --prepare` 下模型；没下也不崩，只是唤醒会报缺模型
+- 装好后去「设置 → 应用 → 启动」开「voxance 语音待命」，否则每次开机要手动点
+
+提交到商店要准备的三样，Partner Center 那边填错一条就报「清单标识不匹配」：
+
+| 项 | 从哪来 |
+| --- | --- |
+| `Identity Name` / `Publisher` = CN=… | Partner Center「产品标识」页分配的，**不能自己编** |
+| 隐私政策 URL | <https://zhx-111111.github.io/voxance/privacy.html>（本仓库 `docs/privacy.html`，需在仓库 Settings → Pages 里把 `docs/` 打开） |
+| 截图与描述 | 至少 1 张 1366×768 以上的实机截图 |
+
+提交时不签名，Partner Center 会重签；商店也不允许应用自己下载 exe 更新。
+细节、易错点和审核风险清单在 [docs/store.md](docs/store.md)。
 
 ---
 
