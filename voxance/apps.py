@@ -1,18 +1,20 @@
 """应用启动：中文口头说法 -> 真正要开的东西。
 
-「打开浏览器」要的是 Edge，「打开白板」要的是希沃白板 —— 这类映射不该让大模型猜，
-猜错了就白等两秒还开错东西。这里维护一张别名表 + 安装路径探测：
+这里只做三件事，**默认不带任何「浏览器=Edge」「白板=希沃白板」这类硬编码指向**：
 
-  1. 先查别名表（内置常见应用 + 用户 data/apps.json 里的覆盖）
+  1. 读用户自己写的 data/apps.json（说法 -> 目标列表），这是唯一确定的映射来源
   2. 候选里凡是绝对路径（支持 %ProgramFiles% 这类变量）就检查存在性，存在才开
-  3. 剩下的是可执行名或协议（msedge、microsoft-edge:、notepad），交给 cmd start
-  4. 别名表里压根没登记的（「剪映」「几何画板」），落到系统应用索引上按名字模糊找
+  3. 剩下的是可执行名或协议（notepad、microsoft-edge:），交给 cmd start；中文裸名不交给
+     shell（只会弹搜索框），直接落到系统应用索引
+  4. 以上都没命中（「希沃白板5」「剪映」「几何画板」），按名字在系统应用索引里模糊找，
+     非全称也认：「白板」-> 希沃白板5
   5. 全失败给一句人话，而不是静默失败
 
-用户自带路径示例（data/apps.json）：
+想让某个说法固定指向某个程序，就写 data/apps.json（模板 assets/apps.example.json）：
 
     {
       "白板": ["D:\\\\Seewo\\\\EasiNote5\\\\EasiNote5.exe"],
+      "浏览器": ["microsoft-edge:"],
       "我的工具": ["C:\\\\tools\\\\x.exe"]
     }
 """
@@ -34,31 +36,6 @@ log = logging.getLogger("voxance.apps")
 #   带盘符/变量的绝对路径 -> 检查存在再启动（最可靠）
 #   裸名字（notepad、msedge）或协议（microsoft-edge:）-> 交给 start
 APPS: dict[str, dict] = {
-    "edge": {
-        "label": "Edge",
-        "aliases": ("浏览器", "默认浏览器", "微软浏览器", "edge", "msedge", "bing", "必应"),
-        "targets": (
-            "microsoft-edge:",
-            r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
-            r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe",
-            "msedge",
-        ),
-    },
-    "seewo": {
-        "label": "希沃白板",
-        "aliases": ("白板", "希沃白板", "希沃白板5", "希沃", "seewo", "easynote", "易教"),
-        "targets": (
-            r"%ProgramFiles(x86)%\Seewo\EasiNote5\EasiNote5.exe",
-            r"%ProgramFiles%\Seewo\EasiNote5\EasiNote5.exe",
-            r"%LOCALAPPDATA%\Seewo\EasiNote5\EasiNote5.exe",
-            r"%ProgramFiles(x86)%\Seewo\EasiNote5C\EasiNote5C.exe",
-            r"%ProgramFiles%\Seewo\EasiNote5C\EasiNote5C.exe",
-            r"%ProgramFiles(x86)%\Seewo\EasiNote\EasiNote.exe",
-            r"%ProgramFiles%\Seewo\EasiNote\EasiNote.exe",
-            "EasiNote5",
-            "EasiNote",
-        ),
-    },
     "chrome": {
         "label": "Chrome",
         "aliases": ("谷歌浏览器", "chrome", "谷歌"),
@@ -211,7 +188,7 @@ def build_table(user: dict[str, list[str]] | None = None) -> dict[str, tuple[str
         t = (targets,) if isinstance(targets, str) else tuple(targets)
         if not t:
             continue
-        label = Path(expand(t[0])).stem or alias
+        label = alias.strip() or Path(expand(t[0])).stem
         table[norm(alias)] = (label, t)
     return table
 
@@ -272,7 +249,10 @@ def _start_path(path: str, plat: str) -> bool:
 
 
 def _start_bare(cand: str, plat: str) -> bool:
-    """裸可执行名或协议，交给 shell 的 start。"""
+    """裸可执行名或协议，交给 shell 的 start。中文说法直接放弃，留给应用索引。"""
+    if plat == "Windows" and not cand.isascii():
+        # 「cmd start 白板」只会弹出搜索框/商店，什么也开不了，别浪费时间
+        return False
     try:
         if plat == "Windows":
             res = subprocess.run(["cmd", "/c", "start", "", cand],
