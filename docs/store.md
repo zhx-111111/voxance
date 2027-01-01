@@ -60,7 +60,7 @@ scale-200、targetsize 变体，外加 7 尺寸 `.ico`），配色和线条在�
 Import-Certificate -FilePath .\build\msix\dev-cert.cer -CertStoreLocation Cert:\LocalMachine\Root
 ```
 
-装好之后，按顺序验三件事：
+装好之后，按顺序验四件事：
 
 ```powershell
 # 1. 目录对不对（第一条排障命令）
@@ -69,7 +69,10 @@ Import-Certificate -FilePath .\build\msix\dev-cert.cer -CertStoreLocation Cert:\
 # 2. 把模型下下来（约 230MB，只做一次）
 voxance.exe --prepare
 
-# 3. 注册声纹
+# 3. 打开客户端窗口：看本机应用路径、把某条路径设成别名、设声纹
+voxance.exe --client
+
+# 4. 不想开窗口时，声纹也能纯命令行注册
 voxance.exe --enroll-speaker
 ```
 
@@ -150,6 +153,9 @@ Copy-Item packaging\identity.example.json packaging\identity.json
 5. **自更新** —— 商店禁止应用自己下载 exe 替换自身。voxance 没有自更新，满足。
 6. **FullTrust 申请理由** —— 全局热键、模拟点击、SAPI 都依赖它，写进声明里。
 7. **包体积 / 审核环境网络** —— 模型不进包已经规避了大头；审核机上没模型也能启动。
+8. **「看不出是个应用」** —— 从开始菜单点开是待命进程，没有窗口，容易被判「点了没反应」。
+   应对：描述里写「设置界面：`voxance.exe --client`」，并在「Notes for certification」里
+   给审核员这条命令；窗口里能直接看到本机应用清单，比日志更能说明它在干活。
 
 ## 七、常见错误
 

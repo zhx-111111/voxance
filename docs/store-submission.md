@@ -172,6 +172,9 @@ Partner Center 提交页的 **Notes for certification**：
 【该机器没有麦克风时】上述语音步骤无法演示，请用以下方式确认应用已正常启动：
     & "$env:LOCALAPPDATA\Microsoft\WindowsApps\voxance.exe" --paths
     & "$env:LOCALAPPDATA\Microsoft\WindowsApps\voxance.exe" --prepare --check
+    & "$env:LOCALAPPDATA\Microsoft\WindowsApps\voxance.exe" --client
+最后一条会打开设置窗口（本机应用清单 / 应用别名 / 声纹三页），可据此确认界面与数据目录正常；
+从开始菜单直接启动是后台待命、不显示窗口，属设计如此。
 日志在 %LOCALAPPDATA%\voxance\logs\voxance.log。
 
 【隐私】音频不落盘、不上传；识别在本机完成。仅当用户自己填了大模型接口时，
