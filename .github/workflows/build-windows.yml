@@ -47,21 +47,20 @@ jobs:
             --distpath $dist --workpath $work 2>&1 | Tee-Object -FilePath "${{ github.workspace }}\pi.log"
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::PyInstaller 退出码 $LASTEXITCODE"; exit 1 }
 
-      - name: 失败时把日志贴到页面
-        if: failure()
+      - name: 把日志推到 ci-logs 分支（失败也留证据，公开可读）
+        if: always()
         run: |
           $log = "${{ github.workspace }}\pi.log"
-          if (Test-Path $log) {
-            $lines = Get-Content $log | Select-Object -Last 120
-            "### PyInstaller 失败（最后 120 行）" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-            '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-            $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-            '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-            $hits = $lines | Select-String -Pattern "Error|error:|Traceback|not found|No such|Unable" | Select-Object -First 5
-            foreach ($h in $hits) { Write-Host "::error::$($h.ToString())" }
-          } else {
-            Write-Host "::error::pi.log 不存在，PyInstaller 没跑到输出"
-          }
+          if (-not (Test-Path $log)) { Write-Host "没有 pi.log，跳过"; exit 0 }
+          New-Item -ItemType Directory -Force -Path "ci-logs" | Out-Null
+          Copy-Item $log "ci-logs\pi.log" -Force
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan ci-logs
+          git rm -rf --cached . | Out-Null
+          git add -f ci-logs/pi.log
+          git commit -m "ci: pyinstaller log (run ${{ github.run_number }})" | Out-Null
+          git push -f origin HEAD:ci-logs
 
       - name: 打包 zip（附一个下模型的 bat）
         run: |
