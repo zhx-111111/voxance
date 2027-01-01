@@ -95,9 +95,9 @@ def _card(s: int, w: float, h: float, radius: float,
 
     if word:
         draw = ImageDraw.Draw(layer)
-        px = int(h * 0.37)
+        px = int(h * 0.345)
         font = _load_word_font(px)
-        while font.getlength(word) > w * 0.82 and px > 8:
+        while font.getlength(word) > w * 0.76 and px > 8:
             px -= 2
             font = _load_word_font(px)
         cx = (box[0] + box[2]) / 2
@@ -105,9 +105,9 @@ def _card(s: int, w: float, h: float, radius: float,
         draw.text((cx, cy), word, font=font, fill=(*GLYPH, 255), anchor="mm")
 
         # 右下角三个白点，越往右越大：希沃卡片右下那个小记号的等价物
-        r = s * 0.021
-        bx = box[2] - s * 0.062
-        by = box[3] - s * 0.058
+        r = s * 0.017
+        bx = box[2] - s * 0.098
+        by = box[3] - s * 0.072
         for i in range(3):
             rr = r * (1 - 0.22 * i)
             draw.ellipse([bx - i * s * 0.036 - rr, by - rr,
@@ -117,22 +117,21 @@ def _card(s: int, w: float, h: float, radius: float,
 
 
 def draw_icon(size: int = BASE) -> Image.Image:
-    """品牌图标：希沃产品页那种「斜置绿卡上印一行白字」。
+    """品牌图标：希沃产品页那排的样子 —— 斜置的圆角卡片，卡面印白色粗字。
 
-    一张圆角卡片斜着放，右下角露出第二层的边（像一叠卡片），
-    卡面上一行粗白字 Voice，右下三个白点。四角保持透明。
+    卡片斜 7°（逆时针，右侧抬高），底下再垫一层同形卡片往右下错开一点，
+    露出那圈边缘；右下角三个白点是「希沃卡片上那个小记号」的等价物。
+    和「希沃白板 EN」「授课助手 Link」「视频展台 Camera」是同一套视觉。
     """
     s = size * SUPERSAMPLE
     canvas = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     w, h = s * CARD_W, s * CARD_H
     radius = h * CARD_R
 
-    # 1) 底下那层：同角度、只往右下挪一点，形成一叠卡片的厚度
-    canvas.alpha_composite(_card(s, w, h, radius, LAYER_TOP, LAYER_BOT,
-                                 CARD_ANGLE, dx=s * 0.034, dy=s * 0.026))
-    # 2) 主卡 + 字
-    canvas.alpha_composite(_card(s, w, h, radius, CARD_TOP, CARD_BOT,
-                                 CARD_ANGLE, word=WORD))
+    canvas.alpha_composite(_card(s, w, h, radius, LAYER_TOP, LAYER_BOT, CARD_ANGLE,
+                                 dx=s * 0.034, dy=s * 0.027))
+    canvas.alpha_composite(_card(s, w, h, radius, CARD_TOP, CARD_BOT, CARD_ANGLE,
+                                 word=WORD))
     return canvas.resize((size, size), Image.LANCZOS)
 
 
