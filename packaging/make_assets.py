@@ -3,7 +3,7 @@
 两种来源，按顺序取：
 
 1. `assets/store/icon-1024.png`（可选）—— 想换成自己的品牌图就放这里，脚本优先用它
-2. 都没有就用代码画（纯 Pillow，无外部资源）：深蓝到紫的圆角方块 + 五根渐变色声波 + 开口圆环
+2. 都没有就用代码画（纯 Pillow，无外部资源）：深蓝到紫的圆角方块 + 五根渐变色声波 + 底部开口圆环
 
 代码画出来的好处是仓库里不用放二进制：clone 下来跑一次脚本就有全部图标，
 任何尺寸、任何配色都能改参数重出。
@@ -64,7 +64,7 @@ def draw_icon(size: int = BASE) -> Image.Image:
 
     draw = ImageDraw.Draw(canvas)
 
-    # 2) 顶部开口圆环：外径约 0.66s，线宽 0.032s，缺口放在正下方
+    # 2) 开口圆环：外径约 0.66s，线宽 0.032s，缺口放在正下方（声波从这里出去）
     ring_out, ring_w = s * 0.66, int(s * 0.032)
     cx = cy = s / 2
     box = [cx - ring_out / 2, cy - ring_out * 0.62, cx + ring_out / 2, cy + ring_out * 0.38]
