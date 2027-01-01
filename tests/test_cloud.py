@@ -92,6 +92,12 @@ class TestPull(Base):
         self.assertEqual(self.c.pull(), ["llm"])
         self.assertEqual(json.loads((self.dir / "llm.json").read_text())["model"], "glm-4v")
 
+    def test_pulls_hotwords(self):
+        self.net([{"items": {"hotwords": {"板中班": "板中板"}},
+                   "updated_at": "2026-12-31T10:00:00Z"}])
+        self.assertEqual(self.c.pull(), ["hotwords"])
+        self.assertEqual(json.loads((self.dir / "hotwords.json").read_text())["板中班"], "板中板")
+
     def test_ignores_unknown_keys(self):
         self.net([{"items": {"something": [1], "macros": {}}, "updated_at": "2026-12-31T10:00:00Z"}])
         self.assertEqual(self.c.pull(), ["macros"])
@@ -114,17 +120,21 @@ class TestGate(Base):
 
 
 class TestPush(Base):
-    def test_sends_all_five_keys(self):
+    def test_sends_all_six_keys(self):
         (self.dir / "macros.json").write_text(json.dumps({"a": {"steps": []}}), encoding="utf-8")
         (self.dir / "llm.json").write_text(json.dumps({"model": "deepseek-chat"}), encoding="utf-8")
-        fake = self.net([{"ok": True, "saved": ["macros", "marks", "apps", "aliases", "llm"],
+        (self.dir / "hotwords.json").write_text(json.dumps({"板中班": "板中板"}, ensure_ascii=False),
+                                                encoding="utf-8")
+        fake = self.net([{"ok": True,
+                          "saved": ["macros", "marks", "apps", "aliases", "llm", "hotwords"],
                           "updated_at": "2026-12-31T11:00:00Z"}])
         out = self.c.push()
         self.assertEqual(out["updated_at"], "2026-12-31T11:00:00Z")
         method, url, body, _headers = fake.calls[0]
         self.assertEqual(method, "POST")
         self.assertEqual(sorted(body["items"]),
-                         ["aliases", "apps", "llm", "macros", "marks"])
+                         ["aliases", "apps", "hotwords", "llm", "macros", "marks"])
+        self.assertEqual(body["items"]["hotwords"], {"板中班": "板中板"})
         self.assertEqual(body["items"]["macros"], {"a": {"steps": []}})
         self.assertEqual(body["items"]["llm"], {"model": "deepseek-chat"})
         self.assertEqual(json.loads(self.c.state_file.read_text())["remote_updated_at"],
