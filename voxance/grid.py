@@ -1,6 +1,6 @@
-"""全屏编号网络：非阻塞显示，语音选中后先关窗再点击。
+"""全屏编号网格：非阻塞显示，语音选中后先关窗再点击。
 
-为什么要有这个模块：原来网络窗塞在 app 的工作线程里跑阻塞式 mainloop，
+为什么要有这个模块：原来网格窗塞在 app 的工作线程里跑阻塞式 mainloop，
 两个后果——整程序卡 8 秒、报完编号后模拟点击落在遮罩自己身上（它绑了
 「点一下即关闭」），目标应用根本收不到点击。
 
@@ -31,7 +31,7 @@ TEXT = "#f2fbff"
 
 
 class GridOverlay:
-    """可显示 / 可关闭的编号网络。没有 tkinter 或没有显示环境时自动降级。"""
+    """可显示 / 可关闭的编号网格。没有 tkinter 或没有显示环境时自动降级。"""
 
     def __init__(self, cells: int = 500, grab: Callable[[], Any] | None = None) -> None:
         self.cells = cells
@@ -51,17 +51,17 @@ class GridOverlay:
         return not self._hidden.is_set()
 
     def show(self) -> bool:
-        """显示网络，立刻返回；没有可用的显示环境时返回 False。"""
+        """显示网格，立刻返回；没有可用的显示环境时返回 False。"""
         self._ensure_started()
         if not self._ready.wait(4.0) or not self._ok:
-            log.warning("网络窗口没起来（没有 tkinter 或没有显示环境），改用编号直点")
+            log.warning("网格窗口没起来（没有 tkinter 或没有显示环境），改用编号直点")
             return False
         self._hidden.clear()
         self._q.put(("show", 0.0))
         return True
 
     def close(self, timeout: float = 2.0) -> bool:
-        """关掉网络，等它真的隐藏后再返回。"""
+        """关掉网格，等它真的隐藏后再返回。"""
         if self._thread is None or self._hidden.is_set():
             return True
         self._q.put(("close", 0.0))
@@ -84,13 +84,13 @@ class GridOverlay:
             import tkinter as tk
             from PIL import Image, ImageTk  # noqa: F401
         except Exception as e:  # pragma: no cover
-            log.warning("网络不可用：%s", e)
+            log.warning("网格不可用：%s", e)
             self._ready.set()
             return
         try:
             root = tk.Tk()
         except Exception as e:  # pragma: no cover
-            log.warning("网络窗口开不起来：%s", e)
+            log.warning("网格窗口开不起来：%s", e)
             self._ready.set()
             return
 
@@ -217,7 +217,7 @@ class GridOverlay:
         try:
             root.mainloop()
         except Exception as e:  # pragma: no cover
-            log.warning("网络窗口异常退出：%s", e)
+            log.warning("网格窗口异常退出：%s", e)
         finally:
             self._hidden.set()
 
