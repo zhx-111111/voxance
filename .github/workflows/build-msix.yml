@@ -1,0 +1,94 @@
+name: build-msix
+
+# 在 GitHub 自己的 Windows 机器上出 MSIX，手机浏览器就能点。
+# 产物同时挂到 Release，手机上可以直接下 .msix 原文件，再传 Partner Center。
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "MSIX 版本（四段，如 0.1.0.0；留空读 voxance/__init__.py）"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  msix:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 装依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      - name: 定位 makeappx（缺就用 NuGet 的 SDK BuildTools 兜底）
+        run: |
+          $ErrorActionPreference = "Stop"
+          $found = Get-ChildItem "$env:ProgramFiles(x86)\Windows Kits\10\bin" -Recurse -Filter makeappx.exe -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $found) {
+            Write-Host "镜像里没找到 makeappx，下载 Microsoft.Windows.SDK.BuildTools"
+            $pkg = Join-Path $env:RUNNER_TEMP "sdk.nupkg"
+            Invoke-WebRequest "https://www.nuget.org/api/v2/package/Microsoft.Windows.SDK.BuildTools" -OutFile $pkg
+            $dir = Join-Path $env:RUNNER_TEMP "sdk"
+            Expand-Archive $pkg -DestinationPath $dir -Force
+            $found = Get-ChildItem $dir -Recurse -Filter makeappx.exe |
+              Where-Object { $_.FullName -match "\\x64\\" } | Select-Object -First 1
+          }
+          if (-not $found) { throw "makeappx.exe 还是没找到" }
+          Write-Host "makeappx: $($found.FullName)"
+          $found.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: 身份三件套（没有 secret 就用占位身份，只能侧载）
+        env:
+          IDENTITY_NAME: ${{ secrets.MSIX_IDENTITY_NAME }}
+          PUBLISHER: ${{ secrets.MSIX_PUBLISHER }}
+          DISPLAY_NAME: ${{ secrets.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          if ($env:IDENTITY_NAME -and $env:PUBLISHER) {
+            $name = if ($env:DISPLAY_NAME) { $env:DISPLAY_NAME } else { "zhx" }
+            @{
+              identity_name          = $env:IDENTITY_NAME
+              publisher              = $env:PUBLISHER
+              publisher_display_name = $name
+            } | ConvertTo-Json | Set-Content -Path packaging\identity.json -Encoding utf8
+            Write-Host "身份：$($env:IDENTITY_NAME)"
+          } else {
+            Write-Warning "没配 MSIX_IDENTITY_NAME / MSIX_PUBLISHER，本次用 Voxance.Local 占位身份，只能侧载不能提商店"
+          }
+
+      - name: 出包
+        shell: powershell
+        run: |
+          $v = "${{ inputs.version }}".Trim()
+          if ($v) {
+            .\packaging\build-msix.ps1 -Version $v
+          } else {
+            .\packaging\build-msix.ps1
+          }
+
+      - name: 上传 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: voxance-msix
+          path: build/msix/*.msix
+          if-no-files-found: error
+
+      - name: 挂到 Release（手机可直接下 .msix）
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: msix-build-${{ github.run_number }}
+          name: MSIX build ${{ github.run_number }}
+          body: |
+            自动构建产物，用于提交 Microsoft Store。
+            直接下载下面的 `.msix` 附件上传 Partner Center（商店会重签，不需要自己签名）。
+          files: build/msix/*.msix
+          prerelease: true
