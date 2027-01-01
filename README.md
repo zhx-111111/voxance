@@ -197,7 +197,7 @@ python scripts/enroll_speaker.py --clear  # 换人 / 换麦克风
 - 开关和阈值在管理站「声纹」标签里（和别的设置同一页，点标签切），可随云同步；**模板只留在本机**——换支麦克风向量就不一样，跨设备传只会误拒
 - 默认阈值 0.62：本人一般 0.7 以上，别人一般 0.4 以下。老被拒往 0.55 调，偶尔放人进来往 0.68 调
 - 没开、没注册、模型没就绪，一律放行并把原因写日志——环境没准备好不该把你挡在门外
-- 拦不住「录你的声音回放」：这里没有活体检测，别当密码或支付凭据
+- 拦不住「录你的声音回放」：这里没有活体检测，别当密码或支付凭证
 
 ## 免唤醒续说：确认是本人后 30 秒内不用再喊
 
@@ -239,7 +239,7 @@ python scripts/enroll_speaker.py --clear  # 换人 / 换麦克风
 
 ## 网页管理站 + 云端同步
 
-管理站（公网页面，打开即用，不用登录）：<https://tiana-odnq0enxzm7d.pages.dev/>
+管理站（公网页面，打开即用，**需输入密码**）：<https://tiana-odnq0enxzm7d.pages.dev/>
 
 八个标签全在同一页里（不再有跳出去的单独页面）：快捷多步操作、标记、应用别名、听写别名、**识别热词**、**声纹**、
 **AI 模型（接口地址 / 模型名 / API Key）**、导入导出 —— 都在网页上做，
@@ -296,21 +296,23 @@ python packaging\make_assets.py                    # 23 个图标，纯 Pillow �
 powershell -ExecutionPolicy Bypass -File packaging\build-msix.ps1 -SelfSign -Install
 ```
 
+- 提交商店前把 Partner Center 的 `Identity Name` / `Publisher` / 显示名抄进 `packaging\identity.json`
+  （模板 `packaging\identity.example.json`），脚本自动读，不用每次拼三个参数；不填就是本机占位身份 `Voxance.Local`
 - `-SelfSign` 生成开发证书（`build\msix\dev-cert.pfx`，密码 `voxance`）并签好，`-Install` 顺手侧载
 - 出提交包用 `-SkipBuild` 复用已有冻结产物；版本四段递增，`-Version 0.1.1.0`
 - 模型不进包（识别 230MB + 声纹 27MB），装完先跑一次 `voxance --prepare` 下模型；没下也不崩，只是唤醒会报缺模型
 - 装好后去「设置 → 应用 → 启动」开「voxance 语音待命」，否则每次开机要手动点
 
-提交到商店要准备的三样，Partner Center 那边填错一条就报「清单标识不匹配」：
+提交到商店要准备的几样，Partner Center 那边填错一条就报「清单标识不匹配」：
 
 | 项 | 从哪来 |
 | --- | --- |
 | `Identity Name` / `Publisher` = CN=… | Partner Center「产品标识」页分配的，**不能自己编** |
-| 隐私政策 URL | <https://zhx-111111.github.io/voxance/privacy.html>（本仓库 `docs/privacy.html`，需在仓库 Settings → Pages 里把 `docs/` 打开） |
-| 截图与描述 | 至少 1 张 1366×768 以上的实机截图 |
+| 隐私政策 URL | <https://tiana-odnq0enxzm7d.pages.dev/privacy.html>（已在公网可访问；本仓库 `docs/privacy.html` 是同一份，日后开了 Pages 可换地址） |
+| 截图与描述 | `assets\store\screenshots\` 里 3 张 1920×1080 已备好；文案照 `docs\store-submission.md` 拄 |
 
 提交时不签名，Partner Center 会重签；商店也不允许应用自己下载 exe 更新。
-细节、易错点和审核风险清单在 [docs/store.md](docs/store.md)。
+细节、易错点和审核风险清单在 [docs/store.md](docs/store.md)；表单里该填的成品文案（短/长描述、关键词、IARC 问卷、给审核员的说明）在 [docs/store-submission.md](docs/store-submission.md)。
 
 ---
 
