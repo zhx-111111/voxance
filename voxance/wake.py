@@ -21,13 +21,10 @@ from __future__ import annotations
 import logging
 import queue
 import re
-import shutil
 import subprocess
 import sys
-import tarfile
 import threading
 import time
-import urllib.request
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -41,75 +38,8 @@ BLOCK = 1600  # 0.1s
 
 BUNDLED = Path(__file__).resolve().parent.parent / "assets" / "keywords.txt"
 
-KWS_DIR = "sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01"
-KWS_URLS = [
-    "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/"
-    "sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01.tar.bz2",
-]
-
-
-def ensure_kws_model(model_dir: Path) -> Path | None:
-    """确保唤醒词模型可用：目录里没有 tokens.txt 就下载解包到它的父目录。
-
-    返回可用的目录，失败返回 None（调用方给出明确提示，不静默降级）。
-    """
-    model_dir = Path(model_dir)
-    if (model_dir / "tokens.txt").exists():
-        return model_dir
-
-    parent = model_dir.parent if str(model_dir.parent) else Path(".")
-    for url in KWS_URLS:
-        try:
-            parent.mkdir(parents=True, exist_ok=True)
-            archive = parent / url.rsplit("/", 1)[-1]
-            if not archive.exists():
-                log.info("下载唤醒词模型 %s（约 32MB，只需一次）", archive.name)
-                _download(url, archive)
-            log.info("解包 %s", archive.name)
-            with tarfile.open(archive, "r:bz2") as tf:
-                tf.extractall(parent)
-            archive.unlink(missing_ok=True)
-            if (model_dir / "tokens.txt").exists():
-                return model_dir
-        except Exception as e:  # 网络不通 / 解包失败：说明清楚，别猜
-            log.warning("唤醒词模型下载失败 %s: %s", url, e)
-
-    log.error("唤醒词模型不可用。手动下载 %s 解压到 %s", KWS_URLS[0], parent)
-    return None
-
-
-def _download(url: str, dest: Path) -> None:
-    req = urllib.request.Request(url, headers={"User-Agent": "voxance"})
-    with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as f:
-        shutil.copyfileobj(resp, f)
-
-
-def _read_lines(path: Path) -> list[str]:
-    if not path.exists():
-        return []
-    out: list[str] = []
-    for ln in path.read_text(encoding="utf-8").splitlines():
-        ln = ln.strip()
-        if ln and not ln.startswith("#"):
-            out.append(ln)
-    return out
-
-
-def _tag_of(line: str) -> str:
-    """从 `x ī w ò @希沃希沃` 里取出 `希沃希沃`。"""
-    return line.rsplit("@", 1)[-1].strip() if "@" in line else ""
-
-
-_LATIN_RE = re.compile(r"[A-Za-z0-9 _-]+")
-
-
-def _norm_tag(phrase: str) -> str:
-    """英文拼写归一化：seewo seewo / seewo-seewo / seewoseewo 都是 seewoseewo。"""
-    p = phrase.strip()
-    if _LATIN_RE.fullmatch(p):
-        return re.sub(r"[\s_-]+", "", p).lower()
-    return p
-
+# 模型常量与下载逻辑在 models.py（纯文件操作，不依赖音频设备）
+from .models import KWS_DIR, KWS_URLS, ensure_kws_model  # noqa: E402  re-export
 
 class WakeListener:
     """监听唤醒词；命中时回调 on_wake()。"""
