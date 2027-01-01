@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import sys
 
-from . import display, ext
+from . import display, ext, hotwords
 
 display.enable_dpi()
 ext.install()
+hotwords.install_wrap()   # 识别结果过一遍热词表（改表不用重启）
 
 from .app import main  # noqa: E402  （装配完成后再起主程序）
 
