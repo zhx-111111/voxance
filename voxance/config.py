@@ -1,4 +1,4 @@
-﻿"""配置：环境变量 / .env / assets/cloud.json / data/llm.json。
+"""配置：环境变量 / 根目录 .env / assets/cloud.json / data/llm.json。
 
 优先级：环境变量 > .env > 网页里存的 JSON。
 设计原则：任何一项缺失都不要直接崩，尽量降级运行——
