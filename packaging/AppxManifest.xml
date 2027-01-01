@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <!--
   MSIX 清单模板。build-msix.ps1 会把下面这几个占位符替换成真值再交给 MakeAppx：
 
@@ -24,7 +24,7 @@
     ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>voxance 语音助手</DisplayName>
+    <DisplayName>希沃语音</DisplayName>
     <PublisherDisplayName>__PUBLISHER_DISPLAY_NAME__</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
     <Description>喊「希沃希沃」就能点按钮、开应用、按坐标操作桌面，识别与唤醒都在本机完成。</Description>
@@ -55,7 +55,7 @@
       Executable="voxance\voxance.exe"
       EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="voxance 语音助手"
+        DisplayName="希沃语音"
         Description="中文语音助手：唤醒词待命，说一句话就能操作桌面。"
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
@@ -85,7 +85,7 @@
           <uap5:StartupTask
             TaskId="VoxanceWakeListener"
             Enabled="false"
-            DisplayName="voxance 语音待命" />
+            DisplayName="希沃语音待命" />
         </uap5:Extension>
       </Extensions>
     </Application>

@@ -3,10 +3,10 @@
 两种来源，按顺序取：
 
 1. `assets/store/icon-1024.png`（可选）—— 想换成自己的品牌图就放这里，脚本优先用它
-2. 都没有就用代码画（纯 Pillow，无外部资源）：深蓝到紫的圆角方块 + 五根渐变色声波 + 底部开口圆环
+2. 都没有就用代码画（纯 Pillow，无外部资源）：希沃那套的绿底圆角方块 + 白色 VX + 右下角声波弧
 
 代码画出来的好处是仓库里不用放二进制：clone 下来跑一次脚本就有全部图标，
-任何尺寸、任何配色都能改参数重出。
+字形是折线画的，不依赖系统字体，换台机器形状不变。
 
     python packaging/make_assets.py
 
@@ -26,72 +26,76 @@ OUT = ROOT / "packaging" / "msix" / "Assets"
 BASE = 1024          # 母图边长
 SUPERSAMPLE = 2      # 先画大再缩小，边缘才不毛
 
-# 配色（与品牌一致：蓝→紫底，青→紫声波）
-BG_TOP = (28, 58, 200)
-BG_BOTTOM = (74, 27, 134)
-WAVE_FROM = (60, 210, 255)
-WAVE_TO = (196, 140, 255)
-RING_FROM = (60, 220, 240)
-RING_TO = (180, 150, 255)
+# 配色：跟着希沃那一套走 —— 亮绿到深绿的圆角方块 + 纯白字形。
+# 「希沃白板5」的 EN 图标就是这个路子：满底色块 + 一笔粗白字母 + 右下角一个小符号，
+# 所以这里是绿底 + 白色 VX + 右下角三道声波弧。
+BG_TOP = (47, 217, 104)       # #2FD968 左上
+BG_BOTTOM = (14, 160, 66)     # #0EA042 右下
+GLYPH = (255, 255, 255)       # 字母与记号一律纯白
+EDGE_LIGHT = (255, 255, 255)  # 顶部高光
 
-# 宽版/启动画面的深色渐变底
-PLATE_TOP = (11, 16, 48)
-PLATE_BOTTOM = (42, 16, 80)
+PLATE_TOP = (8, 46, 26)       # 宽版/启动图的深绿底
+PLATE_BOTTOM = (4, 22, 13)
 
 
 def _lerp(a: tuple[int, int, int], b: tuple[int, int, int], t: float) -> tuple[int, int, int]:
     return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
 
 
-def _vgradient(size: int, top: tuple[int, int, int], bottom: tuple[int, int, int]) -> Image.Image:
-    """垂直渐变，逐行画 1px 再拉伸，比逐像素快得多。"""
-    strip = Image.new("RGB", (1, size))
-    for y in range(size):
-        strip.putpixel((0, y), _lerp(top, bottom, y / max(1, size - 1)))
-    return strip.resize((size, size), Image.BILINEAR).convert("RGBA")
+def _diag_gradient(size: int, a: tuple[int, int, int], b: tuple[int, int, int]) -> Image.Image:
+    """左上 -> 右下的对角渐变。先在小图上逐像素算，再放大：渐变本来就没有细节。"""
+    n = 64
+    small = Image.new("RGB", (n, n))
+    px = small.load()
+    for y in range(n):
+        for x in range(n):
+            px[x, y] = _lerp(a, b, (x + y) / (2 * (n - 1)))
+    return small.resize((size, size), Image.BICUBIC).convert("RGBA")
 
 
 def draw_icon(size: int = BASE) -> Image.Image:
-    """代码绘制品牌图标：圆角方块底 + 声波 + 开口圆环，四角透明。"""
+    """品牌图标：希沃式绿底圆角方块 + 白色粗体 VX + 右下角三道声波弧。
+
+    字形不是字体渲染的，是用折线画的 —— 换台机器、缺字体，出来的形状也一样；
+    宽笔画 + 方头端点正是「EN」那种几何粗体的样子。
+    """
     s = size * SUPERSAMPLE
     canvas = Image.new("RGBA", (s, s), (0, 0, 0, 0))
 
-    # 1) 圆角方块底（垂直渐变），用遮罩裁圆角
-    plate = _vgradient(s, BG_TOP, BG_BOTTOM)
+    # 1) 圆角方块底（对角渐变），四角保持透明
+    plate = _diag_gradient(s, BG_TOP, BG_BOTTOM)
     mask = Image.new("L", (s, s), 0)
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, s - 1, s - 1], radius=int(s * 0.22), fill=255)
     canvas.paste(plate, (0, 0), mask)
 
     draw = ImageDraw.Draw(canvas)
 
-    # 2) 开口圆环：外径约 0.66s，线宽 0.032s，缺口放在正下方（声波从这里出去）
-    ring_out, ring_w = s * 0.66, int(s * 0.032)
-    cx = cy = s / 2
-    box = [cx - ring_out / 2, cy - ring_out * 0.62, cx + ring_out / 2, cy + ring_out * 0.38]
-    steps = 120
-    start_deg, end_deg = 130, 50            # PIL 角度顺时针：从 130° 扫到 50°，缺口落在正下方
-    for i in range(steps):
-        t0 = start_deg + (end_deg - start_deg + 360) % 360 * i / steps
-        t1 = start_deg + (end_deg - start_deg + 360) % 360 * (i + 1) / steps
-        color = _lerp(RING_FROM, RING_TO, i / max(1, steps - 1))
-        draw.arc(box, start=t0, end=t1, fill=(*color, 255), width=ring_w)
+    # 2) 白色 VX：两个字一组居中，笔画宽度 0.10s，字高 0.365s
+    stroke = int(s * 0.10)
+    top = s * 0.315
+    bot = top + s * 0.365
+    half = s * 0.048                       # 两字之间的空当
+    letter = s * 0.268                     # 单字宽度
+    group = letter * 2 + half
+    x0 = (s - group) / 2
+    vx0, vx1 = x0, x0 + letter
+    xx0, xx1 = x0 + letter + half, x0 + group
 
-    # 3) 五根圆角竖条（声波），中间最高，左右递减
-    heights = (0.16, 0.30, 0.44, 0.30, 0.17)
-    bar_w = s * 0.052
-    gap = s * 0.048
-    total_w = bar_w * len(heights) + gap * (len(heights) - 1)
-    x = cx - total_w / 2
-    base_y = cy + s * 0.055
-    for i, h in enumerate(heights):
-        bar_h = s * h
-        color = _lerp(WAVE_FROM, WAVE_TO, i / (len(heights) - 1))
-        draw.rounded_rectangle(
-            [x, base_y - bar_h, x + bar_w, base_y],
-            radius=bar_w / 2,
-            fill=(*color, 255),
-        )
-        x += bar_w + gap
+    white = (*GLYPH, 255)
+    # V：一条三点折线，joint="curve" 让底部拐角是圆的
+    draw.line([(vx0 + stroke / 2, top), ((vx0 + vx1) / 2, bot), (vx1 - stroke / 2, top)],
+              fill=white, width=stroke, joint="curve")
+    # X：两条对角，端点方头
+    draw.line([(xx0 + stroke / 2, top), (xx1 - stroke / 2, bot)], fill=white, width=stroke)
+    draw.line([(xx0 + stroke / 2, bot), (xx1 - stroke / 2, top)], fill=white, width=stroke)
+
+    # 3) 右下角三道声波弧：替代「希沃白板」那个 +，表示这是语音
+    cx, cy = s * 0.855, s * 0.845
+    arc_w = max(2, int(s * 0.026))
+    for i, r in enumerate((0.052, 0.090, 0.128)):
+        rr = s * r
+        draw.arc([cx - rr, cy - rr, cx + rr, cy + rr], start=200, end=340,
+                 fill=(*GLYPH, 255 - i * 18), width=arc_w)
 
     return canvas.resize((size, size), Image.LANCZOS)
 
