@@ -34,8 +34,11 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt pyinstaller
 
-      - name: 生成图标
-        run: python packaging\make_assets.py
+      - name: 生成图标（只影响图标，失败不阻塞出包；输出同时进 pi.log）
+        id: icons
+        continue-on-error: true
+        run: |
+          python packaging\make_assets.py 2>&1 | Tee-Object -FilePath "${{ github.workspace }}\pi.log"
 
       - name: PyInstaller 冻结（onedir）
         id: freeze
@@ -46,7 +49,7 @@ jobs:
           $dist = Join-Path "${{ github.workspace }}" "build\dist"
           $work = Join-Path "${{ github.workspace }}" "build\work"
           python -m PyInstaller packaging\voxance.spec --noconfirm --clean --log-level INFO `
-            --distpath $dist --workpath $work 2>&1 | Tee-Object -FilePath "${{ github.workspace }}\pi.log"
+            --distpath $dist --workpath $work 2>&1 | Tee-Object -FilePath "${{ github.workspace }}\pi.log" -Append
           Write-Host "PyInstaller 退出码 $LASTEXITCODE"
 
       - name: 把日志推到 ci-logs 分支（失败也有据可查，公开可读）
@@ -60,7 +63,7 @@ jobs:
           git checkout --orphan ci-logs
           git rm -rf --cached . | Out-Null
           git add -f ci-logs/pi.log
-          git commit -m "ci: pyinstaller log (run ${{ github.run_number }})" | Out-Null
+          git commit -m "ci: build log (run ${{ github.run_number }})" | Out-Null
           git push -f origin HEAD:ci-logs
 
       - name: PyInstaller 失败就直接判红
