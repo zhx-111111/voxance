@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import re
+import threading
 from pathlib import Path
 from typing import Iterable
 
@@ -30,6 +31,7 @@ MIN_KEY_LEN = 2
 
 _CACHE: dict[str, object] = {"path": "", "mtime": 0.0, "data": {}}
 _WRAPPED = False
+_WATCHING = False
 
 DEFAULTS: dict[str, str] = {
     "_说明": "听错的写法 -> 正确的写法。左边是识别出来的错字，右边是想要的字；保存后下一句话生效。",
@@ -106,13 +108,14 @@ def correct(text: str, mapping: dict[str, str] | None = None) -> tuple[str, list
     """按表纠正一段识别文本，返回 (新文本, 命中的规则)。"""
     if not text:
         return text, []
-    rules = mapping if mapping is not None else {}
-    if not rules:
+    if mapping is None:
+        mapping = {}
+    if not mapping:
         return text, []
     out = text
     hits: list[str] = []
-    for wrong in sorted(rules, key=len, reverse=True):
-        right = rules[wrong]
+    for wrong in sorted(mapping, key=len, reverse=True):
+        right = mapping[wrong]
         if len(wrong) < MIN_KEY_LEN:
             continue
         try:
@@ -193,3 +196,55 @@ def known_sounds(text: str) -> Iterable[str]:
     rules = table()
     _, hits = correct(text, rules)
     return hits
+
+
+def cloud_watch(interval: float = 45.0, path: Path | None = None) -> bool:
+    """后台每 interval 秒对一次云端热词表，变了就写盘——网页改完不用重启。
+
+    只在配了同步（VOXANCE_SYNC_URL / VOXANCE_SYNC_TOKEN）时才起；
+    起过一次就不再起（幂等）。网络失败一律静默：热词是锦上添花，
+    不能因为拉不到表把主流程拖住。
+    """
+    global _WATCHING
+    if _WATCHING:
+        return True
+    try:
+        from . import cloud as _cloud
+        from .config import Config
+    except Exception as e:  # pragma: no cover
+        log.debug("没装云同步，热词在线更新跳过：%s", e)
+        return False
+    cfg = Config.from_env()
+    url = getattr(cfg, "sync_url", "")
+    token = getattr(cfg, "sync_token", "")
+    if not (url and token):
+        return False
+    p = Path(path) if path is not None else file_path()
+    client = _cloud.Cloud(url, token, p.parent, getattr(cfg, "sync_gate", "") or "")
+
+    def loop() -> None:
+        import time as _time
+
+        while True:
+            _time.sleep(interval)
+            try:
+                items = client.fetch().get("items") or {}
+                remote = items.get("hotwords")
+                if not isinstance(remote, dict) or not remote:
+                    continue
+                local: object = {}
+                try:
+                    local = json.loads(p.read_text(encoding="utf-8"))
+                except Exception:
+                    local = {}
+                if parse(local) == parse(remote):
+                    continue
+                save(remote, p)
+                log.info("云端热词表变了，已写到 %s（下一句话生效）", p)
+            except Exception as e:
+                log.debug("拉云端热词失败（忽略）：%s", e)
+
+    threading.Thread(target=loop, name="voxance-hotwords-watch", daemon=True).start()
+    _WATCHING = True
+    log.info("热词在线更新已开启：每 %ss 对一次云端", interval)
+    return True
