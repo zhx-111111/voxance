@@ -53,19 +53,13 @@ _INSTALLED = False
 
 
 def file_path() -> Path:
-    """声纹配置位置：环境变量优先，其次 data 目录。"""
+    """声纹配置位置：环境变量优先，其次可写 data 目录（MSIX 里是 %LOCALAPPDATA%）。"""
     env = os.environ.get("VOXANCE_SPEAKER_FILE")
     if env:
         return Path(env).expanduser()
-    data = os.environ.get("VOXANCE_DATA_DIR")
-    if data:
-        return Path(data).expanduser() / "voiceprint.json"
-    try:
-        from .config import ROOT
+    from . import paths
 
-        return Path(ROOT) / "data" / "voiceprint.json"
-    except Exception:
-        return Path("data") / "voiceprint.json"
+    return paths.data_dir() / "voiceprint.json"
 
 
 def model_path() -> Path:
@@ -294,7 +288,10 @@ def check(audio: np.ndarray, path: Path | None = None) -> tuple[bool, float | No
         return True, None
     tpl = template(path)
     if tpl is None:
-        log.warning("声纹开着但还没注册（跑 python scripts/enroll_speaker.py），这次放行")
+        log.warning(
+            "声纹开着但还没注册（命令行跑 voxance --enroll-speaker；源码运行是 "
+            "python scripts/enroll_speaker.py），这次放行"
+        )
         return True, None
     if not model_path().exists():
         log.warning("声纹模型不在（%s），这次放行", model_path())
