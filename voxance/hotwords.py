@@ -1,4 +1,4 @@
-"""识别热词纠错：把 SenseVoice 常听错的说法改回来。
+﻿"""识别热词纠错：把 SenseVoice 常听错的说法改回来。
 
 为什么要这一层：SenseVoice 对生词（「板中板」「EasiNote」「希沃白板」）容易按同音
 写成别的字，而课堂里这些词出现频率极高。调唤醒阈值解决不了识别错字，改热词表
@@ -47,19 +47,13 @@ DEFAULTS: dict[str, str] = {
 
 
 def file_path() -> Path:
-    """热词表位置：环境变量优先，其次 data 目录。"""
+    """热词表位置：环境变量优先，其次可写 data 目录（MSIX 里是 %LOCALAPPDATA%）。"""
     env = os.environ.get("VOXANCE_HOTWORDS_FILE")
     if env:
         return Path(env).expanduser()
-    data = os.environ.get("VOXANCE_DATA_DIR")
-    if data:
-        return Path(data).expanduser() / "hotwords.json"
-    try:
-        from .config import ROOT
+    from . import paths
 
-        return Path(ROOT) / "data" / "hotwords.json"
-    except Exception:
-        return Path("data") / "hotwords.json"
+    return paths.data_dir() / "hotwords.json"
 
 
 def parse(raw: object) -> dict[str, str]:
