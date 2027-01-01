@@ -185,6 +185,32 @@ def voiceprint_state(path: Path | None = None) -> dict[str, Any]:
     }
 
 
+DESKTOP_LNK_NAME = "希沃语音 客户端.lnk"
+SHORTCUT_MARKER = "desktop-shortcut.done"
+
+
+def shortcut_target(frozen: bool, exe: Path, has_pythonw: bool) -> tuple[Path, str]:
+    """快捷方式指向谁、带什么参数。
+
+    打包版（MSIX/onedir）直接指 exe，参数 `--client`；
+    源码版优先用同目录的 pythonw.exe，双击不弹黑框，参数 `-m voxance --client`。
+    """
+    exe = Path(exe)
+    if frozen:
+        return exe, "--client"
+    target = exe.with_name("pythonw.exe") if has_pythonw else exe
+    return target, "-m voxance --client"
+
+
+def should_create_shortcut(lnk: Path, marker: Path, disabled: bool = False) -> bool:
+    """开机/开窗时要不要自动补桌面图标：没被关掉、还没建过、这台机器也没建过。"""
+    if disabled:
+        return False
+    if Path(lnk).exists():
+        return False
+    return not Path(marker).exists()
+
+
 def shortcut_script(exe: Path, args: str, lnk: Path) -> str:
     """生成桌面快捷方式用的 PowerShell 一行式（Windows only）。
 
@@ -198,6 +224,6 @@ def shortcut_script(exe: Path, args: str, lnk: Path) -> str:
         "$s.TargetPath='" + exe_s + "';"
         + ('$s.Arguments="' + args_s + '";' if args_s else "")
         + "$s.IconLocation='" + exe_s + ",0';"
-        "$s.Description='voxance 客户端';"
+        "$s.Description='希沃语音 客户端';"
         "$s.Save()"
     )

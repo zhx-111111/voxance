@@ -22,7 +22,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from . import apps, clientlogic as L, config, index, voiceprint
+from . import apps, clientlogic as L, config, index, paths as P, voiceprint
 
 try:  # 没有 tkinter 的机器（少数 Linux 服务器）也要能 import 这个模块
     import tkinter as tk
@@ -37,7 +37,7 @@ except Exception:  # pragma: no cover
 
 log = logging.getLogger("voxance.client")
 
-TITLE = "voxance 客户端"
+TITLE = "希沃语音 客户端"
 BG = "#0a0f17"
 CARD = "#131b27"
 LINE = "#22304a"
@@ -136,7 +136,7 @@ class Client:
 
         left = tk.Frame(head, bg=BG)
         left.pack(side="left", fill="x", expand=True)
-        tk.Label(left, text="voxance", bg=BG, fg=ACCENT, font=self.font_big).pack(anchor="w")
+        tk.Label(left, text="希沃语音", bg=BG, fg=ACCENT, font=self.font_big).pack(anchor="w")
         tk.Label(left, text=f"数据目录 {self.data_dir}", bg=BG, fg=MUTED,
                  font=self.font_small).pack(anchor="w", pady=(2, 0))
 
@@ -617,20 +617,51 @@ class Client:
 
     # ------------------------------------------------------------ 桌面快捷方式
 
+    @staticmethod
+    def _shortcut_parts() -> tuple[Path, Path, str]:
+        """桌面 lnk 路径、目标 exe、参数 —— 手动按钮和自动补建共用一份推导。"""
+        exe = Path(sys.executable)
+        frozen = bool(getattr(sys, "frozen", False))
+        target_exe, args = L.shortcut_target(frozen, exe, exe.with_name("pythonw.exe").exists())
+        lnk = Path(os.path.expanduser("~")) / "Desktop" / L.DESKTOP_LNK_NAME
+        return lnk, target_exe, args
+
+    def ensure_shortcut(self) -> bool:
+        """静默补建桌面图标：商店版装完桌面上是空的，用户第一反应是「装哪去了」。
+
+        只建一次，成功后在 %LOCALAPPDATA%\\voxance\\ 留一个 marker；
+        不想要这套行为就把环境变量 VOXANCE_NO_SHORTCUT 设成 1。
+        """
+        if platform.system() != "Windows":
+            return False
+        lnk, target_exe, args = self._shortcut_parts()
+        marker = P.user_dir() / L.SHORTCUT_MARKER
+        disabled = os.environ.get("VOXANCE_NO_SHORTCUT", "").strip() not in ("", "0")
+        if not L.should_create_shortcut(lnk, marker, disabled):
+            return False
+        try:
+            r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                                L.shortcut_script(target_exe, args, lnk)],
+                               capture_output=True, text=True, timeout=30)
+        except Exception:
+            log.warning("自动创建桌面快捷方式失败", exc_info=True)
+            return False
+        if r.returncode != 0 or not lnk.exists():
+            log.warning("自动创建桌面快捷方式失败：%s", (r.stderr or r.stdout or "").strip()[:200])
+            return False
+        try:
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text("ok\n", encoding="utf-8")
+        except Exception:
+            log.warning("写快捷方式 marker 失败", exc_info=True)
+        log.info("桌面快捷方式已补建：%s", lnk)
+        return True
+
     def _make_shortcut(self) -> None:
         if platform.system() != "Windows":
             self._status("只支持 Windows")
             return
-        frozen = bool(getattr(sys, "frozen", False))
-        if frozen:
-            target_exe = Path(sys.executable)
-            args = "--client"
-        else:
-            cand = Path(sys.executable).with_name("pythonw.exe")
-            target_exe = cand if cand.exists() else Path(sys.executable)
-            args = "-m voxance --client"
-        desktop = Path(os.path.expanduser("~")) / "Desktop"
-        lnk = desktop / "voxance 客户端.lnk"
+        lnk, target_exe, args = self._shortcut_parts()
         script = L.shortcut_script(target_exe, args, lnk)
         try:
             r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
@@ -720,7 +751,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     root = tk.Tk()
     try:
-        Client(root)
+        client = Client(root)
+        client.ensure_shortcut()   # 商店版装完桌面是空的，第一次开窗顺手补一个图标
     except Exception as e:  # pragma: no cover
         log.exception("客户端启动失败")
         try:
