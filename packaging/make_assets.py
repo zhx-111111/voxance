@@ -3,10 +3,10 @@
 两种来源，按顺序取：
 
 1. `assets/store/icon-1024.png`（可选）—— 想换成自己的品牌图就放这里，脚本优先用它
-2. 都没有就用代码画（纯 Pillow，无外部资源）：希沃那套的绿底圆角方块 + 白色 VX + 右下角声波弧
+2. 都没有就用代码画（纯 Pillow）：希沃产品页那种斜置绿卡 + 白色 Voice + 右下三个白点
 
 代码画出来的好处是仓库里不用放二进制：clone 下来跑一次脚本就有全部图标，
-字形是折线画的，不依赖系统字体，换台机器形状不变。
+卡片用遮罩+一次旋转画，四角透明；字走本机粗体字体表（缺字体时退到内置字体，形状会变一点）。
 
     python packaging/make_assets.py
 
@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "assets" / "store" / "icon-1024.png"
@@ -26,16 +26,32 @@ OUT = ROOT / "packaging" / "msix" / "Assets"
 BASE = 1024          # 母图边长
 SUPERSAMPLE = 2      # 先画大再缩小，边缘才不毛
 
-# 配色：跟着希沃那一套走 —— 亮绿到深绿的圆角方块 + 纯白字形。
-# 「希沃白板5」的 EN 图标就是这个路子：满底色块 + 一笔粗白字母 + 右下角一个小符号，
-# 所以这里是绿底 + 白色 VX + 右下角三道声波弧。
-BG_TOP = (47, 217, 104)       # #2FD968 左上
-BG_BOTTOM = (14, 160, 66)     # #0EA042 右下
-GLYPH = (255, 255, 255)       # 字母与记号一律纯白
-EDGE_LIGHT = (255, 255, 255)  # 顶部高光
+# 造型跟着希沃自家产品页那一排走（希沃白板5 的 EN、希沃授课助手的 Link）：
+# 一张略微倾斜的圆角卡片，右下露出第二层的边，上面一行纯白粗字，右下角一个小记号。
+# 所以这里是：斜置绿卡 + 白色 Voice + 右下三个白点（语音）。
+CARD_TOP = (43, 212, 105)      # 卡片渐变：上亮绿
+CARD_BOT = (10, 150, 62)       # 下深绿
+LAYER_TOP = (32, 190, 92)      # 底下那层的边（比主卡深一档）
+LAYER_BOT = (8, 128, 52)
+GLYPH = (255, 255, 255)
+
+CARD_W = 0.80         # 相对边长：卡片宽
+CARD_H = 0.68         # 卡片高
+CARD_R = 0.19         # 圆角（相对卡片高）
+CARD_ANGLE = 7        # 倾斜角，逆时针为正；希沃那排大约 5~8 度
+WORD = "Voice"        # 卡片上印的字
 
 PLATE_TOP = (8, 46, 26)       # 宽版/启动图的深绿底
 PLATE_BOTTOM = (4, 22, 13)
+
+# 字形要粗、要几何，但各机器字体不同 —— 按这个顺序找，找不到就退到 PIL 默认字体。
+_FONT_CANDIDATES = (
+    "/usr/share/fonts/truetype/lato/Lato-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    "C:/Windows/Fonts/segoeuib.ttf",
+    "C:/Windows/Fonts/arialbd.ttf",
+)
 
 
 def _lerp(a: tuple[int, int, int], b: tuple[int, int, int], t: float) -> tuple[int, int, int]:
@@ -53,62 +69,95 @@ def _diag_gradient(size: int, a: tuple[int, int, int], b: tuple[int, int, int]) 
     return small.resize((size, size), Image.BICUBIC).convert("RGBA")
 
 
-def draw_icon(size: int = BASE) -> Image.Image:
-    """品牌图标：希沃式绿底圆角方块 + 白色粗体 VX + 右下角三道声波弧。
+def _load_word_font(px: int):
+    """按候选表找一款粗体；都没有就用 PIL 内置字体（字会小，但不崩）。"""
+    for path in _FONT_CANDIDATES:
+        try:
+            return ImageFont.truetype(path, px)
+        except Exception:
+            continue
+    return ImageFont.load_default()
 
-    字形不是字体渲染的，是用折线画的 —— 换台机器、缺字体，出来的形状也一样；
-    宽笔画 + 方头端点正是「EN」那种几何粗体的样子。
+
+def _card(s: int, w: float, h: float, radius: float,
+          top: tuple[int, int, int], bottom: tuple[int, int, int],
+          angle: float, dx: float = 0.0, dy: float = 0.0,
+          word: str | None = None) -> Image.Image:
+    """画一张（可选带字的）倾斜卡片，返回整幅大小的透明图层。
+
+    角度与位移都在旋转前就位，最后整层旋转一次 —— 分几次转会把边缘切出细缝。
+    """
+    layer = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    box = [(s - w) / 2 + dx, (s - h) / 2 + dy, (s + w) / 2 + dx, (s + h) / 2 + dy]
+    mask = Image.new("L", (s, s), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(box, radius=radius, fill=255)
+    layer.paste(_diag_gradient(s, top, bottom), (0, 0), mask)
+
+    if word:
+        draw = ImageDraw.Draw(layer)
+        px = int(h * 0.37)
+        font = _load_word_font(px)
+        while font.getlength(word) > w * 0.82 and px > 8:
+            px -= 2
+            font = _load_word_font(px)
+        cx = (box[0] + box[2]) / 2
+        cy = (box[1] + box[3]) / 2 - h * 0.02
+        draw.text((cx, cy), word, font=font, fill=(*GLYPH, 255), anchor="mm")
+
+        # 右下角三个白点，越往右越大：希沃卡片右下那个小记号的等价物
+        r = s * 0.021
+        bx = box[2] - s * 0.062
+        by = box[3] - s * 0.058
+        for i in range(3):
+            rr = r * (1 - 0.22 * i)
+            draw.ellipse([bx - i * s * 0.036 - rr, by - rr,
+                          bx - i * s * 0.036 + rr, by + rr], fill=(*GLYPH, 240))
+
+    return layer.rotate(angle, resample=Image.BICUBIC, center=(s / 2, s / 2))
+
+
+def draw_icon(size: int = BASE) -> Image.Image:
+    """品牌图标：希沃产品页那种「斜置绿卡上印一行白字」。
+
+    一张圆角卡片斜着放，右下角露出第二层的边（像一叠卡片），
+    卡面上一行粗白字 Voice，右下三个白点。四角保持透明。
     """
     s = size * SUPERSAMPLE
     canvas = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    w, h = s * CARD_W, s * CARD_H
+    radius = h * CARD_R
 
-    # 1) 圆角方块底（对角渐变），四角保持透明
-    plate = _diag_gradient(s, BG_TOP, BG_BOTTOM)
-    mask = Image.new("L", (s, s), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, s - 1, s - 1], radius=int(s * 0.22), fill=255)
-    canvas.paste(plate, (0, 0), mask)
-
-    draw = ImageDraw.Draw(canvas)
-
-    # 2) 白色 VX：两个字一组居中，笔画宽度 0.10s，字高 0.365s
-    stroke = int(s * 0.10)
-    top = s * 0.315
-    bot = top + s * 0.365
-    half = s * 0.048                       # 两字之间的空当
-    letter = s * 0.268                     # 单字宽度
-    group = letter * 2 + half
-    x0 = (s - group) / 2
-    vx0, vx1 = x0, x0 + letter
-    xx0, xx1 = x0 + letter + half, x0 + group
-
-    white = (*GLYPH, 255)
-    # V：一条三点折线，joint="curve" 让底部拐角是圆的
-    draw.line([(vx0 + stroke / 2, top), ((vx0 + vx1) / 2, bot), (vx1 - stroke / 2, top)],
-              fill=white, width=stroke, joint="curve")
-    # X：两条对角，端点方头
-    draw.line([(xx0 + stroke / 2, top), (xx1 - stroke / 2, bot)], fill=white, width=stroke)
-    draw.line([(xx0 + stroke / 2, bot), (xx1 - stroke / 2, top)], fill=white, width=stroke)
-
-    # 3) 右下角三道声波弧：替代「希沃白板」那个 +，表示这是语音
-    cx, cy = s * 0.855, s * 0.845
-    arc_w = max(2, int(s * 0.026))
-    for i, r in enumerate((0.052, 0.090, 0.128)):
-        rr = s * r
-        draw.arc([cx - rr, cy - rr, cx + rr, cy + rr], start=200, end=340,
-                 fill=(*GLYPH, 255 - i * 18), width=arc_w)
-
+    # 1) 底下那层：同角度、只往右下挪一点，形成一叠卡片的厚度
+    canvas.alpha_composite(_card(s, w, h, radius, LAYER_TOP, LAYER_BOT,
+                                 CARD_ANGLE, dx=s * 0.034, dy=s * 0.026))
+    # 2) 主卡 + 字
+    canvas.alpha_composite(_card(s, w, h, radius, CARD_TOP, CARD_BOT,
+                                 CARD_ANGLE, word=WORD))
     return canvas.resize((size, size), Image.LANCZOS)
 
 
 def load_master() -> Image.Image:
-    """优先用自备品牌图；没有就用代码画的。裁掉透明外边距，免得图标显小。"""
+    """优先用自备品牌图；没有就用代码画的。
+
+    裁掉透明外边距（免得图标显小），再补成正方形 —— 斜卡片的 bbox 不是正方，
+    不补的话缩到 44×44 会被横向拉扁。最后留 4% 边距，贴边太满在任务栏里很挤。
+    """
     if SRC.exists():
         with Image.open(SRC) as im:
             master = im.convert("RGBA")
     else:
         master = draw_icon()
     bbox = master.getchannel("A").getbbox()
-    return master.crop(bbox) if bbox else master
+    if bbox:
+        master = master.crop(bbox)
+    side = max(master.size)
+    square_canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    square_canvas.alpha_composite(
+        master, ((side - master.width) // 2, (side - master.height) // 2))
+    pad = max(1, int(side * 0.04))
+    framed = Image.new("RGBA", (side + pad * 2, side + pad * 2), (0, 0, 0, 0))
+    framed.alpha_composite(square_canvas, (pad, pad))
+    return framed
 
 
 def square(master: Image.Image, size: int) -> Image.Image:
