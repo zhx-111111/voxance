@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     把 voxance 打成 MSIX：可直接提交微软商店，也可本机侧载调试。
 
