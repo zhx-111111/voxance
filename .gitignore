@@ -17,3 +17,9 @@ dist/
 # 想换品牌图就把自己的 PNG 放到 assets/store/icon-1024.png，脚本会自动优先用它。
 packaging/msix/Assets/
 assets/store/icon-1024.png
+
+# 机器身份（Partner Center 分配的三件套）：真值不入库，模板 identity.example.json 入库
+packaging/identity.json
+
+# 商店截图是几百 KB 的二进制，本地放着上传就行，不入库
+assets/store/screenshots/
