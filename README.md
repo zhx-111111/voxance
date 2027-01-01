@@ -197,7 +197,7 @@ python scripts/enroll_speaker.py --clear  # 换人 / 换麦克风
 - 开关和阈值在管理站「声纹」标签里（和别的设置同一页，点标签切），可随云同步；**模板只留在本机**——换支麦克风向量就不一样，跨设备传只会误拒
 - 默认阈值 0.62：本人一般 0.7 以上，别人一般 0.4 以下。老被拒往 0.55 调，偶尔放人进来往 0.68 调
 - 没开、没注册、模型没就绪，一律放行并把原因写日志——环境没准备好不该把你挡在门外
-- 拦不住「录你的声音回放」：这里没有活体检测，别当密码或支付凭证
+- 拦不住「录你的声音回放」：这里没有活体检测，别当密码或支付凭据
 
 ## 免唤醒续说：确认是本人后 30 秒内不用再喊
 
@@ -309,7 +309,7 @@ powershell -ExecutionPolicy Bypass -File packaging\build-msix.ps1 -SelfSign -Ins
 | --- | --- |
 | `Identity Name` / `Publisher` = CN=… | Partner Center「产品标识」页分配的，**不能自己编** |
 | 隐私政策 URL | <https://tiana-odnq0enxzm7d.pages.dev/privacy.html>（已在公网可访问；本仓库 `docs/privacy.html` 是同一份，日后开了 Pages 可换地址） |
-| 截图与描述 | `assets\store\screenshots\` 里 3 张 1920×1080 已备好；文案照 `docs\store-submission.md` 拄 |
+| 截图与描述 | `assets\store\screenshots\` 里 3 张 1920×1080 已备好；文案照 `docs\store-submission.md` 抄 |
 
 提交时不签名，Partner Center 会重签；商店也不允许应用自己下载 exe 更新。
 细节、易错点和审核风险清单在 [docs/store.md](docs/store.md)；表单里该填的成品文案（短/长描述、关键词、IARC 问卷、给审核员的说明）在 [docs/store-submission.md](docs/store-submission.md)。
