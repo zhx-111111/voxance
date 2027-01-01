@@ -4,11 +4,11 @@
 
 站内入口（需要 Tiana 登录）：<https://odnq0enxzm7d.tianacloud.site/web/odnq0enxzm7d/>
 
-看四件事：窗口里有哪些「快捷多步操作」（一句话连点）、光标上有什么标记、哪些口头说法对应哪个程序、
-以及「AI 模型」这一页（接口地址 / 模型名 / API Key）。
-界面上的「宏」就是「快捷多步操作」，语音触发词不变。
+页面上有六块：窗口里有哪些「快捷多步操作」（一句话连点）、光标上有什么标记、哪些口头说法对应哪个程序、
+「AI 模型」（接口地址 / 模型名 / API Key）、「识别热词」（听错的词 → 正确的词）、「声纹」（开关 / 阈值 / 续说秒数）。
+界面上的「宏」就是「快捷多步操作」，语音触发词不变。后两页在右上角单独入口，域名同主站。
 
-## 它管哪五份数据
+## 它管哪七份数据
 
 | 键 | 本机文件 | 内容 |
 | --- | --- | --- |
@@ -17,8 +17,12 @@
 | `apps` | `data/apps.json` | 自定义「打开 X」：口头说法 → 启动目标列表 |
 | `aliases` | `data/aliases.json` | 听写纠错：听错的词 → 正确的词 |
 | `llm` | `data/llm.json` | 大模型接口：`base_url` / `model` / `api_key` / `max_tokens` / `temperature` |
+| `hotwords` | `data/hotwords.json` | 识别热词：听错的整句 → 正确的整句（`{"板中班": "板中板"}`） |
+| `voiceprint` | `data/voiceprint.json` | 声纹：`enabled` / `threshold` / `followup` / `enrolled_at`；**模板 `template` 不出本机** |
 
 都是同一结构的 JSON，所以网页上编辑和本机文件完全对等，不做字段转换。
+声纹是唯一有本地专属字段的一项：`cloud.py` 里 `LOCAL_ONLY = {"voiceprint": ("template",)}`，
+推的时候摘掉、拉的时候用本机那份填回去，所以云端永远看不到你的声纹向量。
 
 ## 「AI 模型」这一页：多通道轮转
 
@@ -53,17 +57,33 @@ voxance（Windows）  --HTTP /state-->  Go 后端  -->  SQLite kv 表  <--浏览
 ```
 
 - 后端：`fn-FlMtjaajFfA3Xg4d2cmWSulR`，地址 `https://ep-4qjbr7x7szn9mr0tmt79wnpsbs.ep.tianacloud.com`
-- 两个接口：`GET /state` 读五份、`POST /state` 覆盖式写入（服务端打 `updated_at`）
+- 两个接口：`GET /state` 读七份、`POST /state` 覆盖式写入（服务端打 `updated_at`）；后端 `allowedKeys` 白名单外的键会被静默丢弃
 - 鉴权两道：网关层 `Authorization: Bearer <Function Token>`（后端实例令牌），业务层 `X-Voxance-Token`（参数 `SYNC_TOKEN`，**同一个值也是网页的进入密码**）
 - 地址和两把令牌已写在仓库的 `assets/cloud.json`，装完即通；环境变量 `VOXANCE_SYNC_URL / VOXANCE_SYNC_GATE / VOXANCE_SYNC_TOKEN` 优先，`VOXANCE_SYNC_FILE` 可换文件
 - 网页端只留 `voxance-console/src/config.js` 的 `BACKEND / GATE`（网关令牌）；业务口令不写在页面里，
   用户打开页面先输密码，输对了才作为 `X-Voxance-Token` 发请求（后端对不上就 401）
 
-同步时机：启动先拉（云端 `updated_at` 比本机记的新才覆盖，五份一起，含 `llm.json`）；本机存了新的
+同步时机：启动先拉（云端 `updated_at` 比本机记的新才覆盖，七份一起，含 `llm.json` / `hotwords.json` / `voiceprint.json`）；本机存了新的
 快捷多步操作或加了标记就整包推。冲突按「最后写赢」，不合并。
 
 **新机器上装好就能同步**：地址与两把令牌都在仓库的 `assets/cloud.json`，不需要改 `.env`；
-装完第一次启动就会把云端那五份拉下来。
+装完第一次启动就会把云端那七份拉下来。
+
+## 「识别热词」这一页
+
+一句话先说：热词是**整句替换**，不是分词改写。表里左边写听错的样子（`板中班`），右边写该是本来的样子（`板中板`），
+一次说整句命中才换，句子里夹一个字不会被乱改。
+
+- 本机 `hotwords.install_wrap()` 在识别结果后过一遍表；`hotwords.cloud_watch()` 每 **45 秒** stat 一次 `data/hotwords.json`
+- 云端变了就把文件覆盖下来，下一句话生效，**不用重启 voxance**
+- 匹配按「归一化后完全相同」优先，其次去空格、去标点再比
+
+## 「声纹」这一页
+
+- 三个可调项：总开关（开启：只认我 / 关闭：谁喊都行）、判定阈值（0.30~0.90，默认 0.62）、免唤醒续说秒数（5~120，默认 30）
+- 页面能改，但**模板只能在 Windows 上录**（`python scripts/enroll_speaker.py`）——向量和麦克风绑在一起，换设备传模板只会误拒
+- 页面上「本机还没注册」是靠 `enrolled_at` 判断的：你在别处注册过，这里也会显示那条时间，但本机没有模板
+- 续说只看「这一句是不是本人」：没开声纹、没注册、这一句没过，都不给窗口，下一句还得唤醒
 
 ## 网页的进入密码
 
