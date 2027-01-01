@@ -1,8 +1,11 @@
 """云端同步：让网页管理站和这台 Windows 上的 voxance 用同一份配置。
 
 云端是 Tiana 上的一个 Go 后端（function：voxance 配置同步），
-它自己不存东西，读写的是云数据库里那张 kv 表，五行对应本机的五个文件：
-macros.json / marks.json / apps.json / aliases.json / llm.json。
+它自己不存东西，读写的是云数据库里那张 kv 表，六行对应本机的六个文件：
+macros.json / marks.json / apps.json / aliases.json / llm.json / hotwords.json。
+
+hotwords.json 是「识别热词」那一页的落点（听错 -> 正确的替换表），
+本机按 mtime 热更新（见 hotwords.py），网页保存后下一句话就生效。
 
 llm.json 是「AI 模型」那一页的落点（接口地址、模型名、API Key 等），
 本机读它时环境变量优先（见 config.py），网页改完之后，本机下一次说话就会用上新的模型配置。
@@ -10,7 +13,7 @@ llm.json 是「AI 模型」那一页的落点（接口地址、模型名、API K
 同步策略刻意做得笨一点，好在出问题时能看懂：
 
   · 启动时先 GET 一次；云端的 updated_at 比本机记的 new 才覆盖本地文件
-  · 本地一改（存快捷多步操作、加标记）就整包 POST 上去，云端打新的 updated_at
+  · 本地一改（存快捷多步操作、加标记、改热词）就整包 POST 上去，云端打新的 updated_at
   · 冲突按「最后一次写赢」，不合并；data/sync.json 只记上次对齐的云时间
 
 没有配 VOXANCE_SYNC_URL / VOXANCE_SYNC_GATE / VOXANCE_SYNC_TOKEN 时全程静默跳过，
@@ -27,7 +30,7 @@ from urllib.request import Request, urlopen
 
 log = logging.getLogger("voxance.cloud")
 
-KEYS = ("macros", "marks", "apps", "aliases", "llm")
+KEYS = ("macros", "marks", "apps", "aliases", "llm", "hotwords")
 
 # 这些文件名和 KEYS 一一对应，顺序别改
 FILES = {
@@ -36,6 +39,7 @@ FILES = {
     "apps": "apps.json",
     "aliases": "aliases.json",
     "llm": "llm.json",
+    "hotwords": "hotwords.json",
 }
 
 
@@ -148,7 +152,7 @@ class Cloud:
         return changed
 
     def push(self) -> dict[str, Any]:
-        """整包上传本地五份文件。"""
+        """整包上传本地六份文件。"""
         if not self.enabled:
             return {"ok": False, "error": "没配置"}
         items = {key: self._read_local(key) for key in KEYS}
