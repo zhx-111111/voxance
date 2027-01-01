@@ -2,12 +2,12 @@
 //
 // 两个接口：
 //
-//	GET  /state  取回 {items:{macros,marks,apps,aliases,llm}, updated_at}
+//	GET  /state  取回 {items:{macros,marks,apps,aliases,llm,hotwords}, updated_at}
 //	POST /state  写入 {items:{...}}，逐键 upsert，updated_at 由服务端打
 //
 // 鉴权只有一道：请求头 X-Voxance-Token 必须等于参数 SYNC_TOKEN 里的值。
 // 这里不认用户身份 —— 它就是给本人那台 Windows 用的单机同步接口，
-// 不存别人的数据，也没有按用户隔离的必要。
+// 不存别人的数据，也没有按用户隔离的必要。网页管理站也用这把口令做「进入密码」。
 package main
 
 import (
@@ -29,12 +29,14 @@ import (
 
 // llm 是网页「AI 模型」那一页的落点（base_url / model / api_key 等），
 // 本机拿它当 data/llm.json，环境变量优先。
+// hotwords 是网页「识别热词」那一页的落点，本机拿它当 data/hotwords.json。
 var allowedKeys = map[string]bool{
-	"macros":  true,
-	"marks":   true,
-	"apps":    true,
-	"aliases": true,
-	"llm":     true,
+	"macros":   true,
+	"marks":    true,
+	"apps":     true,
+	"aliases":  true,
+	"llm":      true,
+	"hotwords": true,
 }
 
 type payload struct {
