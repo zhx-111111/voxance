@@ -4,6 +4,16 @@ name: build-windows
 # 打成 zip 挂到 Release。手机或电脑点一下就能下载，解压双击即用，不用装 Python。
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    # 只在会改变产物的路径上跑：改文档、改截图不该浪费构建时间
+    paths:
+      - ".github/workflows/build-windows.yml"
+      - "requirements.txt"
+      - "packaging/**"
+      - "voxance/**"
+      - "start.ps1"
+      - "assets/**"
 
 permissions:
   contents: write
@@ -58,7 +68,7 @@ jobs:
           path: build/voxance-windows-x64.zip
           if-no-files-found: error
 
-      - name: 挂到 Release（点开就能下载）
+      - name: 挂到 Release（手机可直接下 .zip）
         uses: softprops/action-gh-release@v2
         with:
           tag_name: windows-build-${{ github.run_number }}

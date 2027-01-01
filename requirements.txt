@@ -1,3 +1,4 @@
+# 便携版 / MSIX 构建都读这一份（GitHub Actions 用它装依赖）
 openai>=1.40.0
 numpy>=1.24
 sounddevice>=0.4.6
