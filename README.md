@@ -1,4 +1,4 @@
-# voxance
+# 希沃语音（voxance）
 
 Windows 桌面语音助手。喊一声「希沃希沃」或「seewo seewo」（两种说法都认），然后用中文让它干活：点按钮、开应用、念文件、按快捷键、把话听写成文字。
 
@@ -248,7 +248,10 @@ python scripts/enroll_speaker.py --clear  # 换人 / 换麦克风
 | 应用别名 | 增删改 `data/apps.json`（和网页管理站、云同步是同一份），同名会提示覆盖 |
 | 声纹 | 开关、判定阈值、免唤醒续说秒数；注册（录 3 句）/ 只测一句（不打分不改模板）/ 清除模板 |
 
-- 右上「桌面快捷方式」会在桌面生成 `voxance 客户端.lnk`，指向 `voxance --client`，双击就开
+- 右上「桌面快捷方式」会在桌面生成 `希沃语音 客户端.lnk`，指向 `voxance --client`，双击就开
+- **第一次开窗口会自动补一次**这个桌面图标（商店版装完桌面上是空的，用户第一反应是「装哪去了」）。
+  只补一次，补过就在 `%LOCALAPPDATA%\voxance\desktop-shortcut.done` 记一笔，之后你再删它也不会自己长回来；
+  不想要这套行为：`set VOXANCE_NO_SHORTCUT=1`
 - 商店应用（计算器这类）存别名时会自动写成 `shell:AppsFolder\<AppID>`，不然 shell 认不出来
 - 别名改完待命进程按文件 mtime 自动重载；声纹的开关/阈值/续说每次都重读 —— 这就是「不用重启」的原因
 - 从开始菜单点 `voxance` 启动的是待命进程（没有窗口，属正常），要改设置点桌面那个快捷方式
@@ -300,6 +303,29 @@ VOXANCE_MODEL=deepseek-chat
 
 ---
 
+## 名字与图标
+
+| 地方 | 用 | 说明 |
+| --- | --- | --- |
+| 商店/开始菜单/窗口标题 | **希沃语音** | 用户看到的名字。窗口写「希沃语音 客户端」，开机待命项写「希沃语音待命」 |
+| 命令行、包名、路径、`ShortName`、exe | `voxance` | 一直是英文，脚本和文档里的命令都不用改 |
+
+图标照着希沃自家应用那一套画（`希沃白板5` 的 `EN` 就是模板）：亮绿到深绿的圆角方块满底，
+中间一笔纯白的粗几何字母，右下角一个小白色记号。这里是 **VX + 三道声波弧**——
+字母取 `voxance` 的头两个字母，弧线点明这是语音工具。
+
+字形不是字体渲染的，是用折线画的（笔画宽 0.10s、字高 0.365s），所以换机器、缺字体，
+出来的形状也一样。想改配色改 `packaging/make_assets.py` 顶部四个常量（`BG_TOP` /
+`BG_BOTTOM` / `GLYPH` / `PLATE_TOP`），然后：
+
+```bash
+python packaging/make_assets.py     # 重出 23 个图标 + voxance.ico
+```
+
+也可以丢一张自己的 1024 PNG 到 `assets/store/icon-1024.png`，脚本会优先用它（该文件不入库）。
+
+---
+
 ## 装进 Microsoft Store（MSIX）
 
 源码版要装 Python、要留一个黑窗口；商店版都不用。同一份代码打成 MSIX，
@@ -319,7 +345,7 @@ powershell -ExecutionPolicy Bypass -File packaging\build-msix.ps1 -SelfSign -Ins
 - `-SelfSign` 生成开发证书（`build\msix\dev-cert.pfx`，密码 `voxance`）并签好，`-Install` 顺手侧载
 - 出提交包用 `-SkipBuild` 复用已有冻结产物；版本四段递增，`-Version 0.1.1.0`
 - 模型不进包（识别 230MB + 声纹 27MB），装完先跑一次 `voxance --prepare` 下模型；没下也不崩，只是唤醒会报缺模型
-- 装好后去「设置 → 应用 → 启动」开「voxance 语音待命」，否则每次开机要手动点
+- 装好后去「设置 → 应用 → 启动」开「希沃语音待命」，否则每次开机要手动点
 
 提交到商店要准备的几样，Partner Center 那边填错一条就报「清单标识不匹配」：
 
