@@ -84,12 +84,12 @@ voxance.exe --enroll-speaker
 
 ## 四、第二步：出提交包
 
-先到 Partner Center 建一个应用、**保留名称**，然后在「产品标识」页拄三个值：
+先到 Partner Center 建一个应用、**保留名称**，然后在「产品标识」页抄三个值：
 
 | Partner Center 字段 | 对应参数 | 说明 |
 | --- | --- | --- |
 | Package/Identity/Name | `-IdentityName` | 形如 `12345ABCDE.voxance` |
-| Package/Identity/Publisher | `-Publisher` | `CN=` 开头的一长串，**照拄，别手打** |
+| Package/Identity/Publisher | `-Publisher` | `CN=` 开头的一长串，**照抄，别手打** |
 | Publisher display name | `-PublisherDisplayName` | 发行方显示名 |
 
 ```powershell
