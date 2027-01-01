@@ -38,17 +38,18 @@ jobs:
         run: python packaging\make_assets.py
 
       - name: PyInstaller 冻结（onedir）
+        id: freeze
+        continue-on-error: true
         run: |
           $ErrorActionPreference = "Continue"
           # 绝对路径：PyInstaller 会把 cwd 切到 spec 所在目录，相对路径会把产物丢进 packaging\build
           $dist = Join-Path "${{ github.workspace }}" "build\dist"
           $work = Join-Path "${{ github.workspace }}" "build\work"
-          python -m PyInstaller packaging\voxance.spec --noconfirm --clean `
+          python -m PyInstaller packaging\voxance.spec --noconfirm --clean --log-level INFO `
             --distpath $dist --workpath $work 2>&1 | Tee-Object -FilePath "${{ github.workspace }}\pi.log"
-          if ($LASTEXITCODE -ne 0) { Write-Host "::error::PyInstaller 退出码 $LASTEXITCODE"; exit 1 }
+          Write-Host "PyInstaller 退出码 $LASTEXITCODE"
 
-      - name: 把日志推到 ci-logs 分支（失败也留证据，公开可读）
-        if: always()
+      - name: 把日志推到 ci-logs 分支（失败也有据可查，公开可读）
         run: |
           $log = "${{ github.workspace }}\pi.log"
           if (-not (Test-Path $log)) { Write-Host "没有 pi.log，跳过"; exit 0 }
@@ -61,6 +62,12 @@ jobs:
           git add -f ci-logs/pi.log
           git commit -m "ci: pyinstaller log (run ${{ github.run_number }})" | Out-Null
           git push -f origin HEAD:ci-logs
+
+      - name: PyInstaller 失败就直接判红
+        if: steps.freeze.outcome == 'failure'
+        run: |
+          Write-Host "::error::PyInstaller 失败，日志已推到 ci-logs 分支"
+          exit 1
 
       - name: 打包 zip（附一个下模型的 bat）
         run: |
