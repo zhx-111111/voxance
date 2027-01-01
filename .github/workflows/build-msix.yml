@@ -51,6 +51,7 @@ jobs:
           $found.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: 身份三件套（没有 secret 就用占位身份，只能侧载）
+        shell: powershell
         env:
           IDENTITY_NAME: ${{ secrets.MSIX_IDENTITY_NAME }}
           PUBLISHER: ${{ secrets.MSIX_PUBLISHER }}
