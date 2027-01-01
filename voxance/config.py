@@ -1,4 +1,4 @@
-"""配置：环境变量 / 根目录 .env / assets/cloud.json / data/llm.json。
+﻿"""配置：环境变量 / .env / assets/cloud.json / data/llm.json。
 
 优先级：环境变量 > .env > 网页里存的 JSON。
 设计原则：任何一项缺失都不要直接崩，尽量降级运行——
@@ -12,10 +12,14 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from . import paths
+
+# 安装根与可写目录的判定统一放在 paths 里：装进 MSIX 后程序目录只读，
+# data/ 必须落到 %LOCALAPPDATA%\voxance\data，不能靠 __file__ 拼路径。
+ROOT = paths.install_root()
 
 
-def load_dotenv(path: Path = ROOT / ".env") -> None:
+def _read_env(path: Path) -> None:
     """极简 .env 载入：不覆盖已存在的环境变量。"""
     if not path.exists():
         return
@@ -25,6 +29,22 @@ def load_dotenv(path: Path = ROOT / ".env") -> None:
             continue
         k, _, v = s.partition("=")
         os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+def load_dotenv(path: Path | None = None) -> None:
+    """读 .env。
+
+    不传 path 时按顺序试三个位置，先读到的赢：
+    资源目录（打包后在 _internal/ 里）、安装根、`%LOCALAPPDATA%\voxance`。
+    商店版没有「仓库根」可改，所以用户级那一个必须认——否则他连 API Key
+    都没地方填。
+    """
+    if path is not None:
+        candidates = [Path(path)]
+    else:
+        candidates = [paths.resource_dir() / ".env", ROOT / ".env", paths.user_dir() / ".env"]
+    for candidate in candidates:
+        _read_env(candidate)
 
 
 def _bool(name: str, default: bool = False) -> bool:
@@ -54,7 +74,8 @@ def cloud_file() -> dict:
     放在仓库里是为了「装上就能用」——新机器不用手写 .env。
     想换成自己的后端就改这个文件，或者用 VOXANCE_SYNC_* 覆盖。
     """
-    path = Path(_str("VOXANCE_SYNC_FILE", str(ROOT / "assets" / "cloud.json"))).expanduser()
+    default = str(paths.resource_dir() / "assets" / "cloud.json")
+    path = Path(_str("VOXANCE_SYNC_FILE", default)).expanduser()
     try:
         if path.exists():
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -243,7 +264,7 @@ class Config:
     @classmethod
     def from_env(cls) -> "Config":
         load_dotenv()
-        data_dir = Path(_str("VOXANCE_DATA_DIR", str(ROOT / "data"))).expanduser()
+        data_dir = paths.ensure_data_dir()
         lang = _str("VOXANCE_LANGUAGE", "zh").lower()
         cf = cloud_file()
         lf = llm_file(data_dir)
