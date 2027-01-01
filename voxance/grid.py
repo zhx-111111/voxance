@@ -1,14 +1,15 @@
-"""全屏编号网格：非阻塞显示，语音选中后先关窗再点击。
+"""全屏编号网络：非阻塞显示，语音选中后先关窗再点击。
 
-为什么要有这个模块：原来网格窗塞在 app 的工作线程里跑阻塞式 mainloop，
+为什么要有这个模块：原来网络窗塞在 app 的工作线程里跑阻塞式 mainloop，
 两个后果——整程序卡 8 秒、报完编号后模拟点击落在遮罩自己身上（它绑了
 「点一下即关闭」），目标应用根本收不到点击。
 
 现在：
   * 窗口在自己线程里跑（tk 必须在自己的线程 mainloop，同进程多个 Tk root
-    跨线程操作在 Windows 上会崩，所以跟 hud.py 一样走队列）。
+    跳线程操作在 Windows 上会崩，所以跟 hud.py 一样走队列）。
   * show() 立刻返回，主线程继续；close() 阻塞到窗口真的 withdraw 了再返回，
     这样紧跟着的 click_cell 不会点到自己身上。
+  * 铺在「光标所在那块屏」上（display.current_rect），接投影、用副屏都能对得上。
   * Windows 上给窗口加 WS_EX_TRANSPARENT / WS_EX_NOACTIVATE，鼠标和焦点都穿透。
   * 15 秒没人报编号就自己收起来（AUTO_CLOSE），不会长期盖着屏幕。
 """
@@ -30,7 +31,7 @@ TEXT = "#f2fbff"
 
 
 class GridOverlay:
-    """可显示 / 可关闭的编号网格。没有 tkinter 或没有显示环境时自动降级。"""
+    """可显示 / 可关闭的编号网络。没有 tkinter 或没有显示环境时自动降级。"""
 
     def __init__(self, cells: int = 500, grab: Callable[[], Any] | None = None) -> None:
         self.cells = cells
@@ -50,17 +51,17 @@ class GridOverlay:
         return not self._hidden.is_set()
 
     def show(self) -> bool:
-        """显示网格，立刻返回；没有可用的显示环境时返回 False。"""
+        """显示网络，立刻返回；没有可用的显示环境时返回 False。"""
         self._ensure_started()
         if not self._ready.wait(4.0) or not self._ok:
-            log.warning("网格窗口没起来（没有 tkinter 或没有显示环境），改用编号直点")
+            log.warning("网络窗口没起来（没有 tkinter 或没有显示环境），改用编号直点")
             return False
         self._hidden.clear()
         self._q.put(("show", 0.0))
         return True
 
     def close(self, timeout: float = 2.0) -> bool:
-        """关掉网格，等它真的隐藏后再返回。"""
+        """关掉网络，等它真的隐藏后再返回。"""
         if self._thread is None or self._hidden.is_set():
             return True
         self._q.put(("close", 0.0))
@@ -83,13 +84,13 @@ class GridOverlay:
             import tkinter as tk
             from PIL import Image, ImageTk  # noqa: F401
         except Exception as e:  # pragma: no cover
-            log.warning("网格不可用：%s", e)
+            log.warning("网络不可用：%s", e)
             self._ready.set()
             return
         try:
             root = tk.Tk()
         except Exception as e:  # pragma: no cover
-            log.warning("网格窗口开不起来：%s", e)
+            log.warning("网络窗口开不起来：%s", e)
             self._ready.set()
             return
 
@@ -103,8 +104,15 @@ class GridOverlay:
         except Exception:
             pass
 
-        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-        root.geometry(f"{sw}x{sh}+0+0")
+        # 铺在光标所在那块屏上：投影、副屏的编号才对得上；取不到才退回主屏
+        try:
+            from .display import current_rect
+
+            ox, oy, sw, sh = current_rect()
+        except Exception:  # pragma: no cover
+            sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+            ox, oy = 0, 0
+        root.geometry(f"{sw}x{sh}+{ox}+{oy}")
         canvas = tk.Canvas(root, width=sw, height=sh, highlightthickness=0, bg=BG)
         canvas.pack()
 
@@ -209,7 +217,7 @@ class GridOverlay:
         try:
             root.mainloop()
         except Exception as e:  # pragma: no cover
-            log.warning("网格窗口异常退出：%s", e)
+            log.warning("网络窗口异常退出：%s", e)
         finally:
             self._hidden.set()
 
