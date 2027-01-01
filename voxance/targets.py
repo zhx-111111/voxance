@@ -65,7 +65,11 @@ class Mark:
 
 class MarkStore:
     def __init__(self, path: Path | None = None) -> None:
-        self.path = path or Path("data/marks.json")
+        if path is None:
+            from . import paths
+
+            path = paths.ensure_data_dir() / "marks.json"
+        self.path = path
         self._marks: dict[str, Mark] = {}
         self.load()
 
