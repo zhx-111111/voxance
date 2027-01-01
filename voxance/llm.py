@@ -17,6 +17,8 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import os
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -28,6 +30,11 @@ from .config import Config, LLMProfile
 log = logging.getLogger("voxance.llm")
 
 MAX_STEPS = 12
+
+# 跨轮上下文：只记最近几轮、且只记一小时内的。
+# 「把刚才点开的那个关掉」这种话要听懂，靠的就是这里带进去的上一两轮。
+HISTORY_ROUNDS = int(os.environ.get("VOXANCE_HISTORY_ROUNDS", "6") or 6)
+HISTORY_MINUTES = int(os.environ.get("VOXANCE_HISTORY_MINUTES", "60") or 60)
 
 DESTRUCTIVE = {"run_shell", "delete_file", "write_file"}
 
@@ -63,6 +70,7 @@ class LLM:
         self._llm_stamp = -1.0   # data/llm.json 的上次修改时间，用来判断要不要重读
         self._prefer = 0         # 上次成功那条的下标：主用一直好就一直用它
         self._active: LLMProfile | None = None
+        self._history: list[tuple[float, str, str]] = []   # (时间, 用户说的, 我回的)
 
     # ---------------- 客户端 ----------------
 
@@ -162,10 +170,9 @@ class LLM:
         if not self.cfg.llm_enabled:
             return "没配置 API Key，只能执行本地快捷命令。"
 
-        messages: list[dict[str, Any]] = [
-            {"role": "system", "content": self.system_prompt},
-            {"role": "user", "content": self._user_content(text, screenshot)},
-        ]
+        messages: list[dict[str, Any]] = [{"role": "system", "content": self.system_prompt}]
+        messages.extend(self._history_messages())
+        messages.append({"role": "user", "content": self._user_content(text, screenshot)})
 
         try:
             for step in range(MAX_STEPS):
@@ -175,7 +182,9 @@ class LLM:
                 calls = getattr(msg, "tool_calls", None) or []
 
                 if not calls:
-                    return (msg.content or "").strip() or "好了。"
+                    reply = (msg.content or "").strip() or "好了。"
+                    self._remember(text, reply)
+                    return reply
 
                 messages.append({
                     "role": "assistant",
@@ -243,7 +252,30 @@ class LLM:
             log.exception("LLM 调用失败")
             return _friendly_error(e, self.cfg)
 
-    # ---------------- 消息拼装 ----------------
+    # ---------------- 跨轮上下文 ----------------
+
+    def _history_messages(self) -> list[dict[str, Any]]:
+        """把一小时内的最近几轮塞进对话开头。过期的自动丢掉，不占 token。"""
+        if not self._history:
+            return []
+        cutoff = time.time() - HISTORY_MINUTES * 60
+        keep = [h for h in self._history if h[0] >= cutoff][-max(1, HISTORY_ROUNDS):]
+        out: list[dict[str, Any]] = []
+        for _ts, said, replied in keep:
+            out.append({"role": "user", "content": said})
+            out.append({"role": "assistant", "content": replied})
+        return out
+
+    def _remember(self, said: str, replied: str) -> None:
+        self._history.append((time.time(), said, replied))
+        cutoff = time.time() - HISTORY_MINUTES * 60
+        self._history = [h for h in self._history if h[0] >= cutoff]
+        if len(self._history) > max(1, HISTORY_ROUNDS):
+            self._history = self._history[-max(1, HISTORY_ROUNDS):]
+
+    def forget(self) -> None:
+        """清掉上下文（喊「重新开始」或调试时用）。"""
+        self._history.clear()
 
     def _user_content(self, text: str, screenshot: np.ndarray | None):
         parts: list[dict[str, Any]] = [{"type": "text", "text": text}]
