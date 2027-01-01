@@ -25,6 +25,7 @@ USAGE = """voxance — Windows 中文语音助手
 直接运行（不带参数）就是启动助手本体：唤醒词待命 + 全局热键。
 
 命令行动作：
+  --client              打开客户端窗口（声纹 / 本机应用路径 / 应用别名）
   --enroll-speaker      注册/测试/清除声纹（等同 scripts/enroll_speaker.py）
   --prepare             预取识别 / 唤醒词 / 声纹模型（商店版首次使用先跑这个）
   --paths               打印运行时实际使用的目录（排障第一条）
@@ -32,6 +33,7 @@ USAGE = """voxance — Windows 中文语音助手
   -h, --help            这一页
 
 示例：
+  voxance.exe --client
   voxance.exe --prepare
   voxance.exe --enroll-speaker
   voxance.exe --enroll-speaker --test
@@ -69,6 +71,11 @@ def _dispatch(argv: list[str]) -> int | None:
         from . import prepare
 
         return prepare.main(argv[1:])
+
+    if head in ("client", "gui", "settings-ui", "ui"):
+        from . import client
+
+        return client.main(argv[1:])
 
     if head in ("enroll-speaker", "enroll_speaker", "enroll"):
         # 交互式动作：先挂回控制台，否则用户看不见「现在说一句」

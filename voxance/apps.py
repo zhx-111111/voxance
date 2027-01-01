@@ -173,6 +173,9 @@ def expand(path: str) -> str:
 
 
 def looks_like_path(cand: str) -> bool:
+    if cand.lower().startswith("shell:") or "://" in cand:
+        # shell:AppsFolder\... 和 https://... 都不是文件路径，别拿去 stat
+        return False
     if "%" in cand:
         return True
     return "\\" in cand or "/" in cand or cand.lower().endswith(".exe")
@@ -194,16 +197,39 @@ def build_table(user: dict[str, list[str]] | None = None) -> dict[str, tuple[str
 
 
 _USER: dict[str, list[str]] = {}
+_USER_PATH: Path | None = None
+_USER_MTIME: float = -1.0
+
+
+def _load_fresh(path: Path) -> dict[str, list[str]]:
+    """装一次，并记住文件的 mtime —— 之后靠它判断要不要重读。"""
+    global _USER, _USER_PATH, _USER_MTIME
+    _USER = load_user(Path(path))
+    _USER_PATH = Path(path)
+    try:
+        _USER_MTIME = _USER_PATH.stat().st_mtime
+    except OSError:
+        _USER_MTIME = 0.0
+    return _USER
 
 
 def install_user(path: Path) -> dict[str, list[str]]:
     """由 app 启动时调用：把 data/apps.json 装进模块级缓存，所有启动路径共用。"""
-    global _USER
-    _USER = load_user(path)
-    return _USER
+    return _load_fresh(path)
 
 
 def user_table() -> dict[str, list[str]]:
+    """别名表。客户端窗口或网页改过 apps.json（mtime 变了）就重载，不用重启待命进程。"""
+    global _USER, _USER_MTIME
+    p = _USER_PATH
+    if p is not None:
+        try:
+            mtime = p.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        if mtime != _USER_MTIME:
+            log.info("应用别名有改动，重新载入 %s", p)
+            _load_fresh(p)
     return _USER
 
 
@@ -229,7 +255,7 @@ def describe(user: dict[str, list[str]] | None = None) -> str:
 
 
 def lookup(name: str, user: dict[str, list[str]] | None = None) -> tuple[str | None, tuple[str, ...]]:
-    table = build_table(user if user is not None else _USER)
+    table = build_table(user if user is not None else user_table())
     hit = table.get(norm(name))
     if hit:
         return hit
@@ -274,17 +300,34 @@ def _start_bare(cand: str, plat: str) -> bool:
         return False
 
 
+def _start_shell(uri: str, plat: str) -> bool:
+    """shell:AppsFolder\\<AppID> 这类目标交给 explorer，别当路径去 stat。"""
+    if plat != "Windows":
+        log.info("%s 是 shell 目标，只能在 Windows 上开", uri)
+        return False
+    try:
+        subprocess.Popen(["explorer.exe", uri])
+        return True
+    except Exception as e:
+        log.warning("启动 %s 失败：%s", uri, e)
+        return False
+
+
 def launch(name: str, user: dict[str, list[str]] | None = None,
            plat: str | None = None) -> tuple[str, bool]:
     """打开 name 指向的应用。返回 (给用户念的话, 是否成功)。"""
     plat = plat or platform.system()
-    label, targets = lookup(name, _USER if user is None else user)
+    label, targets = lookup(name, user)
     candidates = targets or (name.strip(),)
     if not candidates or not candidates[0]:
         return "没说是哪个应用。", False
 
     for cand in candidates:
         expanded = expand(cand)
+        if expanded.lower().startswith("shell:"):
+            if _start_shell(expanded, plat):
+                return f"开了{label or expanded}。", True
+            continue
         if looks_like_path(expanded):
             if Path(expanded).exists():
                 if _start_path(expanded, plat):
