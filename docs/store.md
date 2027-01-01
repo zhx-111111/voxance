@@ -83,7 +83,7 @@ voxance.exe --enroll-speaker
   Get-StartApps | Select-String voxance     # 确认已注册
   ```
 
-  或者去「设置 → 应用 → 启动」里把「voxance 语音待命」打开。
+  或者去「设置 → 应用 → 启动」里把「希沃语音待命」打开。
 
 ## 四、第二步：出提交包
 
@@ -137,7 +137,7 @@ Copy-Item packaging\identity.example.json packaging\identity.json
 | 价格 | 免费 |
 | **产品声明** | 勾「访问麦克风」并说明：常驻监听仅用于唤醒词与语音指令；识别在本机完成 |
 
-## 六、审核风险清单（针对 voxance 的具体项）
+## 六、审核风险清单（针对这个应用的具体项）
 
 按"最可能被卡"排序，每条都给了应对：
 
@@ -156,6 +156,9 @@ Copy-Item packaging\identity.example.json packaging\identity.json
 8. **「看不出是个应用」** —— 从开始菜单点开是待命进程，没有窗口，容易被判「点了没反应」。
    应对：描述里写「设置界面：`voxance.exe --client`」，并在「Notes for certification」里
    给审核员这条命令；窗口里能直接看到本机应用清单，比日志更能说明它在干活。
+9. **首次开窗自动建桌面图标** —— 商店政策不禁止，但要能解释：只在第一次开设置窗口时建
+   `希沃语音 客户端.lnk`，指向应用自己的 exe，不写注册表、不驻留；用户删掉后不会自动重建
+   （marker 记在 `%LOCALAPPDATA%\voxance\desktop-shortcut.done`），也能用 `VOXANCE_NO_SHORTCUT=1` 关掉。
 
 ## 七、常见错误
 
