@@ -10,10 +10,7 @@
 from __future__ import annotations
 
 import logging
-import shutil
-import tarfile
 import threading
-import urllib.request
 from pathlib import Path
 
 import numpy as np
@@ -24,57 +21,13 @@ log = logging.getLogger("voxance.audio")
 SAMPLE_RATE = 16000
 BLOCK = 1600  # 0.1s
 
-ASR_URLS = {
-    "sensevoice": [
-        "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
-        "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2",
-        "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
-        "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2",
-    ],
-    "paraformer": [
-        "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
-        "sherpa-onnx-paraformer-zh-small-2024-03-09.tar.bz2",
-    ],
-}
-
-SENSEVOICE_DIR = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
-PARAFORMER_DIR = "sherpa-onnx-paraformer-zh-small-2024-03-09"
-
-
-# ---------------------------------------------------------------- 模型下载
-
-def ensure_sherpa_model(kind: str, data_dir: Path) -> Path | None:
-    """确保 data/<模型目录> 存在；必要时下载解包。失败返回 None（调用方可降级）。"""
-    want = SENSEVOICE_DIR if kind == "sensevoice" else PARAFORMER_DIR
-    target = data_dir / want
-    if target.is_dir():
-        return target
-
-    for url in ASR_URLS.get(kind, []):
-        try:
-            data_dir.mkdir(parents=True, exist_ok=True)
-            archive = data_dir / url.rsplit("/", 1)[-1]
-            if not archive.exists():
-                log.info("下载 %s（%s）", kind, archive.name)
-                _download(url, archive)
-            log.info("解包 %s", archive.name)
-            with tarfile.open(archive, "r:bz2") as tf:
-                tf.extractall(data_dir)
-            archive.unlink(missing_ok=True)
-            if target.is_dir():
-                return target
-        except Exception as e:  # 换下一个候选地址
-            log.warning("模型下载失败 %s: %s", url, e)
-
-    log.error("没有可用的 %s 模型。请手动下载 %s 解压到 %s", kind, want, data_dir)
-    return None
-
-
-def _download(url: str, dest: Path) -> None:
-    req = urllib.request.Request(url, headers={"User-Agent": "voxance"})
-    with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as f:
-        shutil.copyfileobj(resp, f)
-
+# 模型常量与下载逻辑在 models.py（纯文件操作，不依赖音频设备）
+from .models import (  # noqa: E402  re-export，老的引用点照旧
+    ASR_URLS,
+    PARAFORMER_DIR,
+    SENSEVOICE_DIR,
+    ensure_sherpa_model,
+)
 
 # ---------------------------------------------------------------- 录音
 
@@ -176,7 +129,11 @@ class Transcriber:
         self.engine = engine
         self.model = model
         self.language = language
-        self.data_dir = data_dir or Path("data")
+        if data_dir is None:
+            from . import paths
+
+            data_dir = paths.ensure_data_dir()
+        self.data_dir = data_dir
         self._rec = None
         self._whisper = None
 
