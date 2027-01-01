@@ -92,6 +92,17 @@ voxance.exe --enroll-speaker
 | Package/Identity/Publisher | `-Publisher` | `CN=` 开头的一长串，**照抄，别手打** |
 | Publisher display name | `-PublisherDisplayName` | 发行方显示名 |
 
+这三个值手打最容易出错，而报错只说「标识不匹配」，看不出错在哪。所以可以先只抄一次：
+
+```powershell
+# 1. 复制模板，把三个值填进去（这个文件在 .gitignore 里，不会误提交）
+Copy-Item packaging\identity.example.json packaging\identity.json
+# 2. 之后每次出包都不用再传身份参数，脚本自动读它
+.\packaging\build-msix.ps1 -Version 1.0.0.0
+```
+
+或者不用文件、直接传参：
+
 ```powershell
 .\packaging\build-msix.ps1 -Version 1.0.0.0 `
     -IdentityName 12345ABCDE.voxance `
@@ -99,19 +110,24 @@ voxance.exe --enroll-speaker
     -PublisherDisplayName "zhx"
 ```
 
+脚本开头会打印「身份来源」：写的是 `identity.json` 就说明读到了，写「参数」则是用命令行传的。
+
 产物：`build\msix\voxance_1.0.0.0_x64.msix`。**提交商店不用自己签名**，Partner Center 会重签。
 
 版本号：四段，每次提交必须比上次大，否则被拒。
 
 ## 五、第三步：商店表单填什么
 
+完整的成品文案（短/长描述、关键词、IARC 问卷、给审核员的说明）在 `docs/store-submission.md`，
+这里只列要填哪些项：
+
 | 表单项 | 这里该填什么 |
 | --- | --- |
 | 类别 | 生产力 / 实用工具 |
 | 短描述 | 一句话：喊「希沃希沃」就能点按钮、开应用、按坐标操作桌面 |
 | 长描述 | 分点写：唤醒词免训练、识别在本机、网格点选、快捷多步操作、声纹、可选云同步 |
-| 截图 | 至少 1 张，1366×768 或 1920×1080，PNG；建议放：提示条待命 / 网格编号 / 管理站 |
-| 隐私政策 | 必须有公网 URL，本仓库 `docs/privacy.html`（开 Pages 后是 https://zhx-111111.github.io/voxance/privacy.html） |
+| 截图 | 至少 1 张，1366×768 或 1920×1080，PNG；`assets\store\screenshots\` 下已有 3 张 1920×1080 |
+| 隐私政策 | 必须有公网 URL：<https://tiana-odnq0enxzm7d.pages.dev/privacy.html>（已上线，同一份也是本仓库 `docs/privacy.html`，日后开了 Pages 可换成 zhx-111111.github.io 那个） |
 | 支持联系方式 | 邮箱或仓库 Issues 页 |
 | 年龄分级 | IARC 问卷；这类工具通常落 3+ |
 | 系统要求 | Windows 10 版本 2004（19041）及以上、x64 |
@@ -150,15 +166,15 @@ voxance.exe --enroll-speaker
 
 ```powershell
 # 1. 改 voxance/__init__.py 的 __version__
-# 2. 重跑（Version 不传就读 __version__）
-.\packaging\build-msix.ps1 -IdentityName ... -Publisher ...
+# 2. 重跑（Version 不传就读 __version__；身份默认读 packaging\identity.json）
+.\packaging\build-msix.ps1
 # 3. 上传新的 .msix，Store 侧版本必须递增
 ```
 
 ## 九、这一轮没验证的部分（如实列出）
 
 - **本仓库的沙箱是 Linux**，跑不了 PyInstaller，也跑不了 `makeappx`。所以：
-  真正出 exe、出 msix、装机这几步必须在你的 Windows 上跑一遍才算通。
+  真正出 exe、出 msix、装机和侧载这几步必须在你的 Windows 上跑一遍才算通。
 - `hiddenimports` 是照代码里的动态 import 写的，**真机第一次冻结极可能还缺一两项**
   （典型是 `pyttsx3` 的 SAPI 驱动、`uiautomation` 的 comtypes 缓存）。崩了就看日志里的
   `ModuleNotFoundError`，把模块名加到 `packaging/voxance.spec` 的 hiddenimports 再打一次。
