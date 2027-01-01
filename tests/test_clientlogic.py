@@ -160,7 +160,7 @@ class TestShellTargets(unittest.TestCase):
 class TestShortcutScript(unittest.TestCase):
     def test_script_contains_both_paths(self) -> None:
         script = L.shortcut_script(Path("C:\\app\\voxance.exe"), "--client",
-                                    Path("C:\\Users\\a\\Desktop\\voxance 客户端.lnk"))
+                                    Path("C:\\Users\\a\\Desktop\\希沃语音 客户端.lnk"))
         self.assertIn("WScript.Shell", script)
         self.assertIn("C:\\app\\voxance.exe", script)
         self.assertIn('Arguments="--client"', script)
@@ -170,6 +170,51 @@ class TestShortcutScript(unittest.TestCase):
         script = L.shortcut_script(Path("C:\\it's\\v.exe"), "", Path("C:\\d\\x.lnk"))
         self.assertIn("''s", script)   # PowerShell 里单引号要翻倍
         self.assertNotIn("Arguments=", script)
+
+
+class TestShortcutTarget(unittest.TestCase):
+    def test_frozen_points_at_exe(self) -> None:
+        # 用 posix 路径测：Windows 反斜杠在 Linux 上不是分隔符，with_name 会走样
+        target, args = L.shortcut_target(True, Path("/app/voxance.exe"), True)
+        self.assertEqual(target, Path("/app/voxance.exe"))
+        self.assertEqual(args, "--client")      # 打包版已经知道自己是谁，不用 -m
+
+    def test_source_uses_pythonw(self) -> None:
+        target, args = L.shortcut_target(False, Path("/py/python.exe"), True)
+        self.assertEqual(target, Path("/py/pythonw.exe"))
+        self.assertEqual(args, "-m voxance --client")
+
+    def test_source_without_pythonw_falls_back(self) -> None:
+        target, args = L.shortcut_target(False, Path("/py/python.exe"), False)
+        self.assertEqual(target, Path("/py/python.exe"))
+        self.assertIn("-m voxance", args)
+
+    def test_lnk_name_is_chinese(self) -> None:
+        self.assertEqual(L.DESKTOP_LNK_NAME, "希沃语音 客户端.lnk")
+
+
+class TestShouldCreateShortcut(unittest.TestCase):
+    def test_fresh_machine_yes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertTrue(L.should_create_shortcut(Path(tmp) / "a.lnk", Path(tmp) / "m"))
+
+    def test_existing_lnk_no(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            lnk = Path(tmp) / "a.lnk"
+            lnk.write_text("x", encoding="utf-8")
+            self.assertFalse(L.should_create_shortcut(lnk, Path(tmp) / "m"))
+
+    def test_marker_means_already_done(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "m"
+            marker.write_text("ok", encoding="utf-8")
+            # 用户后来自己删了图标，也不再自动重建：不然删一次长一次
+            self.assertFalse(L.should_create_shortcut(Path(tmp) / "a.lnk", marker))
+
+    def test_env_switch_off(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertFalse(
+                L.should_create_shortcut(Path(tmp) / "a.lnk", Path(tmp) / "m", disabled=True))
 
 
 class TestVoiceprintState(unittest.TestCase):
