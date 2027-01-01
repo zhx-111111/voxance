@@ -115,7 +115,7 @@ class TestRouter(unittest.TestCase):
 
 
 class TestApps(unittest.TestCase):
-    """「打开浏览器」要开 Edge，「打开白板」要开希沃白板——这类映射必须确定。"""
+    """默认不硬编码「浏览器=Edge」「白板=希沃白板」，全交给应用索引；用户表可自己钉死。"""
 
     def setUp(self):
         from voxance import apps
@@ -139,17 +139,32 @@ class TestApps(unittest.TestCase):
         self.assertFalse(self.apps.looks_like_path("msedge"))
         self.assertFalse(self.apps.looks_like_path("microsoft-edge:"))
 
-    def test_browser_maps_to_edge(self):
-        label, targets = self.apps.lookup("浏览器")
-        self.assertEqual(label, "Edge")
-        self.assertIn("microsoft-edge:", targets)
+    def test_no_hardcoded_browser_or_whiteboard(self):
+        # 内置别名表里不再有「浏览器 -> Edge」「白板 -> 希沃白板」
+        table = self.apps.build_table()
+        self.assertNotIn(self.apps.norm("浏览器"), table)
+        self.assertNotIn(self.apps.norm("白板"), table)
+        self.assertIsNone(self.apps.lookup("浏览器")[0])
+        self.assertIsNone(self.apps.lookup("白板")[0])
         self.assertIsNone(self.apps.lookup("打开 浏览器")[0])  # 「打开」前缀由 router 去掉
 
-    def test_whiteboard_maps_to_seewo(self):
-        self.assertEqual(self.apps.lookup("白板")[0], "希沃白板")
-        self.assertEqual(self.apps.lookup("希沃白板")[0], "希沃白板")
-        label, targets = self.apps.lookup("希沃白板")
-        self.assertTrue(any("EasiNote" in t for t in targets))
+    def test_user_can_pin_browser_and_whiteboard(self):
+        # 想要固定指向就写 data/apps.json，同名说法盖住一切
+        table = self.apps.build_table({
+            "浏览器": ["microsoft-edge:"],
+            "白板": [r"D:\Seewo\EasiNote5\EasiNote5.exe"],
+        })
+        self.assertEqual(table[self.apps.norm("浏览器")][1], ("microsoft-edge:",))
+        self.assertTrue(any("EasiNote" in t for t in table[self.apps.norm("白板")][1]))
+
+    def test_cn_bare_name_never_reaches_shell_start(self):
+        # 「白板」这种中文裸名交给 cmd start 只会弹搜索框，必须直接放弃、走索引
+        from unittest import mock
+
+        with mock.patch.object(self.apps.subprocess, "run") as run:
+            self.assertFalse(self.apps._start_bare("白板", "Windows"))
+            run.assert_not_called()
+        self.assertTrue(self.apps._start_bare("notepad", "Windows") in (True, False))
 
     def test_user_override_wins(self):
         table = self.apps.build_table({"白板": [r"D:\Seewo\EasiNote5\EasiNote5.exe"]})
@@ -172,9 +187,9 @@ class TestApps(unittest.TestCase):
         from unittest import mock
 
         with mock.patch.object(self.apps, "_start_bare", return_value=True):
-            msg, ok = self.apps.launch("浏览器", {}, plat="Windows")
+            msg, ok = self.apps.launch("记事本", {}, plat="Windows")
         self.assertTrue(ok)
-        self.assertIn("Edge", msg)
+        self.assertIn("记事本", msg)
 
     def test_launch_missing(self):
         from unittest import mock
@@ -186,8 +201,11 @@ class TestApps(unittest.TestCase):
 
     def test_describe_lists_labels(self):
         text = self.apps.describe({})
-        self.assertIn("Edge", text)
-        self.assertIn("希沃白板", text)
+        self.assertIn("记事本", text)
+        # 浏览器 / 白板 不再出现在内置清单里，靠索引找
+        self.assertNotIn("Edge", text)
+        self.assertNotIn("希沃白板", text)
+        self.assertIn("自动查找", text)
 
 
 class TestHud(unittest.TestCase):
