@@ -39,14 +39,35 @@ jobs:
 
       - name: PyInstaller 冻结（onedir）
         run: |
+          $ErrorActionPreference = "Continue"
+          # 绝对路径：PyInstaller 会把 cwd 切到 spec 所在目录，相对路径会把产物丢进 packaging\build
+          $dist = Join-Path "${{ github.workspace }}" "build\dist"
+          $work = Join-Path "${{ github.workspace }}" "build\work"
           python -m PyInstaller packaging\voxance.spec --noconfirm --clean `
-            --distpath build\dist --workpath build\work
+            --distpath $dist --workpath $work 2>&1 | Tee-Object -FilePath "${{ github.workspace }}\pi.log"
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::PyInstaller 退出码 $LASTEXITCODE"; exit 1 }
+
+      - name: 失败时把日志贴到页面
+        if: failure()
+        run: |
+          $log = "${{ github.workspace }}\pi.log"
+          if (Test-Path $log) {
+            $lines = Get-Content $log | Select-Object -Last 120
+            "### PyInstaller 失败（最后 120 行）" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            $hits = $lines | Select-String -Pattern "Error|error:|Traceback|not found|No such|Unable" | Select-Object -First 5
+            foreach ($h in $hits) { Write-Host "::error::$($h.ToString())" }
+          } else {
+            Write-Host "::error::pi.log 不存在，PyInstaller 没跑到输出"
+          }
 
       - name: 打包 zip（附一个下模型的 bat）
         run: |
           $ErrorActionPreference = "Stop"
-          $dir = "build\dist\voxance"
-          if (-not (Test-Path "$dir\voxance.exe")) { throw "没生成 voxance.exe" }
+          $dir = Join-Path "${{ github.workspace }}" "build\dist\voxance"
+          if (-not (Test-Path "$dir\voxance.exe")) { throw "没生成 voxance.exe：$dir" }
           # bat 只用 ASCII：cmd 的代码页在中文系统上是 GBK，UTF-8 中文会变乱码
           $lines = @(
             '@echo off',
@@ -58,8 +79,9 @@ jobs:
             'pause'
           )
           Set-Content -Path "$dir\prepare.bat" -Value $lines -Encoding ascii
-          Compress-Archive -Path "$dir\*" -DestinationPath "build\voxance-windows-x64.zip" -Force
-          Get-Item "build\voxance-windows-x64.zip" | Select-Object Name, Length
+          $zip = Join-Path "${{ github.workspace }}" "build\voxance-windows-x64.zip"
+          Compress-Archive -Path "$dir\*" -DestinationPath $zip -Force
+          Get-Item $zip | Select-Object Name, Length
 
       - name: 上传 artifacts
         uses: actions/upload-artifact@v4

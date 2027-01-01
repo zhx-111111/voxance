@@ -13,7 +13,9 @@
 import os
 from pathlib import Path
 
-ROOT = Path(SPECPATH).resolve().parent          # packaging/
+# SPECPATH 是 spec 所在目录（packaging/），不是仓库根。
+# 早前在这里多取了一层 parent，entry.py 会被找成 <repo>/entry.py，冻结直接失败。
+ROOT = Path(SPECPATH).resolve()                 # packaging/
 PROJECT = ROOT.parent                           # 仓库根
 
 # 只读资源整体带进包：assets/cloud.json（云同步地址与令牌）、
