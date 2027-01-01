@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  MSIX 清单模板。build-msix.ps1 会把下面这几个占位符替换成真值再交给 MakeAppx：
+
+  __IDENTITY_NAME__         Partner Center 里「应用标识」的 Name（形如 12345ABCDE.voxance）
+  __PUBLISHER__             「应用标识」的 Publisher，必须是 CN=... 全串，直接复制别手打
+  __PUBLISHER_DISPLAY_NAME__ Partner Center 里的发行方显示名
+  __VERSION__               四段式版本号（1.0.0.0），每段 ≤65535，且必须比上架的那次大
+
+  这三项由 Partner Center 分配，跟本机开发时随手写的不一样——写错了上传会直接被拒
+  （报 "Identity 与保留名称不匹配"）。
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap5 rescap">
+
+  <Identity
+    Name="__IDENTITY_NAME__"
+    Publisher="__PUBLISHER__"
+    Version="__VERSION__"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>voxance 语音助手</DisplayName>
+    <PublisherDisplayName>__PUBLISHER_DISPLAY_NAME__</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <Description>喊「希沃希沃」就能点按钮、开应用、按坐标操作桌面，识别与唤醒都在本机完成。</Description>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily
+      Name="Windows.Desktop"
+      MinVersion="10.0.19041.0"
+      MaxVersionTested="10.0.22621.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="zh-CN" />
+  </Resources>
+
+  <Capabilities>
+    <!--
+      桌面应用（非 UWP 沙箱）走 FullTrust。麦克风、全局热键、模拟点击这些
+      都靠这一条在包外权限下完成；商店审核会单独问麦克风用途，见 docs/store.md。
+    -->
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+
+  <Applications>
+    <Application
+      Id="Voxance"
+      Executable="voxance\voxance.exe"
+      EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="voxance 语音助手"
+        Description="中文语音助手：唤醒词待命，说一句话就能操作桌面。"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile
+          Wide310x150Logo="Assets\Wide310x150Logo.png"
+          Square310x310Logo="Assets\LargeTile.png"
+          ShortName="voxance">
+          <uap:ShowNameOnTiles>
+            <uap:ShowOn Tile="square150x150Logo" />
+            <uap:ShowOn Tile="wide310x150Logo" />
+          </uap:ShowNameOnTiles>
+        </uap:DefaultTile>
+        <uap:SplashScreen Image="Assets\SplashScreen.png" />
+      </uap:VisualElements>
+
+      <Extensions>
+        <!--
+          开机待命。Enabled="false"：商店不允许安装完就静默自启，必须由用户
+          在「设置 → 应用 → 启动」里自己打开，或首次运行时在界面里请求。
+          build-msix.ps1 -NoStartupTask 会把这一段整块去掉（审核不认时的退路）。
+        -->
+        <uap5:Extension
+          Category="windows.startupTask"
+          Executable="voxance\voxance.exe"
+          EntryPoint="Windows.FullTrustApplication">
+          <uap5:StartupTask
+            TaskId="VoxanceWakeListener"
+            Enabled="false"
+            DisplayName="voxance 语音待命" />
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>

@@ -5,3 +5,15 @@ __pycache__/
 data/
 *.egg-info/
 .pytest_cache/
+
+# PyInstaller / MSIX 打包产物（几十 MB，不入库；图标源图 assets/store 要入库）
+build/
+dist/
+*.msix
+*.pfx
+*.cer
+
+# 图标是生成物：make_assets.py 用纯 Pillow 画，仓库不放二进制。
+# 想换品牌图就把自己的 PNG 放到 assets/store/icon-1024.png，脚本会自动优先用它。
+packaging/msix/Assets/
+assets/store/icon-1024.png
