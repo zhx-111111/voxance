@@ -1,11 +1,16 @@
 """云端同步：让网页管理站和这台 Windows 上的 voxance 用同一份配置。
 
 云端是 Tiana 上的一个 Go 后端（function：voxance 配置同步），
-它自己不存东西，读写的是云数据库里那张 kv 表，六行对应本机的六个文件：
-macros.json / marks.json / apps.json / aliases.json / llm.json / hotwords.json。
+它自己不存东西，读写的是云数据库里那张 kv 表，七行对应本机的七个文件：
+macros.json / marks.json / apps.json / aliases.json / llm.json / hotwords.json / voiceprint.json。
 
 hotwords.json 是「识别热词」那一页的落点（听错 -> 正确的替换表），
 本机按 mtime 热更新（见 hotwords.py），网页保存后下一句话就生效。
+
+voiceprint.json 是「声纹」那一页的落点。注意它里面有两类东西：
+开关和阈值（enabled / threshold / enrolled_at）可以跨设备同步，
+而声纹模板（template）不行——同一个人在内置麦克风和 USB 麦上算出来的向量不一样，
+拿别的机器的模板来比对只会误拒，所以模板只留在本机，见下面的 LOCAL_ONLY。
 
 llm.json 是「AI 模型」那一页的落点（接口地址、模型名、API Key 等），
 本机读它时环境变量优先（见 config.py），网页改完之后，本机下一次说话就会用上新的模型配置。
@@ -30,7 +35,7 @@ from urllib.request import Request, urlopen
 
 log = logging.getLogger("voxance.cloud")
 
-KEYS = ("macros", "marks", "apps", "aliases", "llm", "hotwords")
+KEYS = ("macros", "marks", "apps", "aliases", "llm", "hotwords", "voiceprint")
 
 # 这些文件名和 KEYS 一一对应，顺序别改
 FILES = {
@@ -40,7 +45,30 @@ FILES = {
     "aliases": "aliases.json",
     "llm": "llm.json",
     "hotwords": "hotwords.json",
+    "voiceprint": "voiceprint.json",
 }
+
+# 只留在本机的字段：声纹模板绑的是「这台机器 + 这支麦克风 + 这个人」，
+# 传上去再拉到别的机器上就是错的，所以云端永远不含它。
+LOCAL_ONLY = {"voiceprint": ("template",)}
+
+
+def _strip_local(key: str, value: Any) -> Any:
+    """推之前把本地专属字段摘掉。"""
+    if key not in LOCAL_ONLY or not isinstance(value, dict):
+        return value
+    return {k: v for k, v in value.items() if k not in LOCAL_ONLY[key]}
+
+
+def _merge_local(key: str, remote: Any, local: dict[str, Any]) -> Any:
+    """拉下来的公共字段 + 本地原有的专属字段，两边各留一半。"""
+    if key not in LOCAL_ONLY or not isinstance(remote, dict):
+        return remote
+    out = dict(remote)
+    for field in LOCAL_ONLY[key]:
+        if field in local:
+            out.setdefault(field, local[field])
+    return out
 
 
 class Cloud:
@@ -146,16 +174,16 @@ class Cloud:
         changed = []
         for key in KEYS:
             if key in items and isinstance(items[key], (dict, list)):
-                self._write_local(key, items[key])
+                self._write_local(key, _merge_local(key, items[key], self._read_local(key)))
                 changed.append(key)
         self._save_state(remote_updated_at=remote_at)
         return changed
 
     def push(self) -> dict[str, Any]:
-        """整包上传本地六份文件。"""
+        """整包上传本地七份文件（声纹模板除外，它不出这台机器）。"""
         if not self.enabled:
             return {"ok": False, "error": "没配置"}
-        items = {key: self._read_local(key) for key in KEYS}
+        items = {key: _strip_local(key, self._read_local(key)) for key in KEYS}
         data = self.send(items)
         self._save_state(remote_updated_at=str(data.get("updated_at") or ""))
         return data
