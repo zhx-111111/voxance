@@ -91,7 +91,7 @@ python -m voxance
 - `Ctrl+Alt+Space`：说话（说完自动断句）
 - `Ctrl+Alt+D`：听写（说完直接把文字打到光标处）
 - 开了 `VOXANCE_WAKE=on` 就直接喊「希沃希沃」或「seewo seewo」
-- 装成 MSIX 后没有控制台，`voxance --paths` 看目录、`voxance --prepare` 下模型 |
+- 装成 MSIX 后没有控制台：`voxance --paths` 看目录、`voxance --prepare` 下模型
 
 ### 屏幕提示条
 
