@@ -23,7 +23,9 @@ from typing import Any, Iterable
 
 log = logging.getLogger("voxance.files")
 
-INDEX_PATH = Path(__file__).resolve().parent.parent / "data" / "files-index.json"
+from . import paths as _paths
+
+INDEX_PATH = _paths.data_dir() / "files-index.json"
 
 EXTS = {
     ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".pdf", ".txt", ".md",
