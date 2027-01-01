@@ -196,6 +196,19 @@ class TestBuildScript(unittest.TestCase):
             self.assertIn(token, text, f"spec 缺 {token}，冻结后运行会 ImportError")
         self.assertIn("VOXANCE_CONSOLE", text, "spec 要能用 VOXANCE_CONSOLE 切回控制台版")
 
+    def test_identity_file_supported(self) -> None:
+        """身份三件套能写进 JSON 只抄一次，免得手打出「标识不匹配」。"""
+        text = (PACKAGING / "build-msix.ps1").read_text(encoding="utf-8-sig")
+        for token in ("IdentityFile", "identity.json", "identity_name", "publisher_display_name"):
+            self.assertIn(token, text, f"打包脚本缺 {token}")
+
+    def test_identity_example_is_valid(self) -> None:
+        import json
+
+        data = json.loads((PACKAGING / "identity.example.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(data), {"identity_name", "publisher", "publisher_display_name"})
+        self.assertTrue(data["publisher"].startswith("CN="))
+
     def test_spec_uses_onedir(self) -> None:
         """onedir：exe 不带自身依赖，依赖靠 COLLECT 摊在目录里（onefile 每次启动要解压）。"""
         text = (PACKAGING / "voxance.spec").read_text(encoding="utf-8")
@@ -209,6 +222,12 @@ class TestRepoHygiene(unittest.TestCase):
         text = (PROJECT / ".gitignore").read_text(encoding="utf-8")
         self.assertIn("build/", text)
         self.assertIn("dist/", text)
+
+    def test_gitignore_skips_identity_and_screenshots(self) -> None:
+        """真值身份文件与商店截图都是本机的东西，不该进仓库。"""
+        text = (PROJECT / ".gitignore").read_text(encoding="utf-8")
+        self.assertIn("packaging/identity.json", text)
+        self.assertIn("assets/store/screenshots/", text)
 
     def test_gitignore_skips_generated_icons(self) -> None:
         """图标是生成物，入库只会让仓库里多一堆二进制。"""
