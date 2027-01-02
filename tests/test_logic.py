@@ -171,7 +171,12 @@ class TestApps(unittest.TestCase):
         with mock.patch.object(self.apps.subprocess, "run") as run:
             self.assertFalse(self.apps._start_bare("白板", "Windows"))
             run.assert_not_called()
-        self.assertTrue(self.apps._start_bare("notepad", "Windows") in (True, False))
+        # 后半段以前直接真调 `cmd /c start notepad`：Windows CI 上会把记事本拉起来、
+        # 管道句柄被 GUI 进程继承，communicate 等不到 EOF，整个测试步卡死（被看门狗抓到）。
+        # 这里改成只走「shell start 失败」的分支，不再真启任何程序。
+        fake = mock.Mock(returncode=1)
+        with mock.patch.object(self.apps.subprocess, "run", return_value=fake):
+            self.assertFalse(self.apps._start_bare("notepad", "Windows"))
 
     def test_user_override_wins(self):
         table = self.apps.build_table({"白板": [r"D:\Seewo\EasiNote5\EasiNote5.exe"]})
