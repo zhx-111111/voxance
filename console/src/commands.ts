@@ -542,6 +542,41 @@ export const COMMAND_GROUPS: CmdGroup[] = [
         "desc": "在鼠标当前位置双击",
         "repeatable": true,
         "note": "双击打开文件或进入编辑。"
+      },
+      {
+        "key": "triple click",
+        "group": "mouse",
+        "label": "三击",
+        "zh": [
+          "三击",
+          "点三下",
+          "点三次",
+          "连点三下",
+          "点它三下"
+        ],
+        "en": "triple click",
+        "action": "func",
+        "value": "triple_click:",
+        "desc": "在鼠标当前位置连点三下",
+        "repeatable": false,
+        "note": "有些界面要连点三下才展开，比如折叠的列表、画板图层。"
+      },
+      {
+        "key": "long press",
+        "group": "mouse",
+        "label": "长按",
+        "zh": [
+          "长按",
+          "按住",
+          "一直按住",
+          "按住不放"
+        ],
+        "en": "long press",
+        "action": "func",
+        "value": "long_press:",
+        "desc": "在鼠标当前位置按住不放，默认 0.8 秒（可说「长按两秒」）",
+        "repeatable": false,
+        "note": "触屏式长按：按住 0.8 秒再松开，右键菜单、拖动把手都靠它；「长按三秒」会按三秒。"
       }
     ]
   },
@@ -933,4 +968,4 @@ export const COMMAND_GROUPS: CmdGroup[] = [
   }
 ];
 
-export const COMMAND_COUNT = 58;
+export const COMMAND_COUNT = 60;
