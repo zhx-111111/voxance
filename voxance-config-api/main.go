@@ -31,7 +31,7 @@ import (
 
 var allowedKeys = map[string]bool{
 	"macros": true, "marks": true, "apps": true, "aliases": true,
-	"llm": true, "hotwords": true, "voiceprint": true, "tts": true,
+	"llm": true, "hotwords": true, "voiceprint": true, "tts": true, "wake": true,
 }
 
 const (
@@ -63,6 +63,8 @@ type server struct {
 func routes(s *server) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, map[string]any{"ok": true}) })
+	mux.HandleFunc("/auth", s.handleAuth)
+	mux.HandleFunc("/register", s.handleRegister)
 	mux.HandleFunc("/session", s.handleSession)
 	mux.HandleFunc("/logout", s.handleLogout)
 	mux.HandleFunc("/devices", s.handleDevices)
@@ -147,6 +149,8 @@ func connect(params function.Config) (*sql.DB, error) {
 		`CREATE TABLE IF NOT EXISTS key_deliveries (id TEXT PRIMARY KEY NOT NULL, device_id TEXT NOT NULL, provider_id TEXT NOT NULL, ciphertext TEXT NOT NULL, created_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS crashes (id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL, version TEXT NOT NULL, message TEXT NOT NULL, stack TEXT NOT NULL, created_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS macro_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL, name TEXT NOT NULL, step_index INTEGER NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL)`,
+		// 进入密码：网页第一次输入时注册，只存 SHA-256 摘要，留一行。
+		`CREATE TABLE IF NOT EXISTS gate (id INTEGER PRIMARY KEY CHECK (id = 1), hash TEXT NOT NULL, created_at TEXT NOT NULL)`,
 	}
 	for _, stmt := range stmts {
 		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
@@ -325,11 +329,121 @@ func checkPassword(params function.Config, got string) bool {
 	// 云端只保存密码的 SHA-256 校验值，不保存可回读的密码明文。
 	expected, err := params.Get("SYNC_TOKEN_SHA256")
 	expected = strings.ToLower(strings.TrimSpace(expected))
-	if err != nil || len(expected) != 64 || got == "" {
+	if err != nil || len(expected) != 64 {
+		return false
+	}
+	return matchHash(expected, got)
+}
+
+// matchHash 拿摘要和用户输入比，常量时间，长度不对直接否。
+func matchHash(expected, got string) bool {
+	if len(expected) != 64 || got == "" {
 		return false
 	}
 	actual := digest(got)
 	return subtle.ConstantTimeCompare([]byte(actual), []byte(expected)) == 1
+}
+
+// gateState 说明这把锁现在是哪种状态：
+//
+//	"db"   网页第一次输入时注册过的密码（正常状态，可在网页上重置）
+//	"env"  0.2.0 之前留在 SYNC_TOKEN_SHA256 参数里的老口令，允许继续用，首次登录后自动写进库里
+//	"none" 还没设过密码，网页登录页会切到「第一次使用：设置进入密码」
+func gateState(ctx context.Context, db *sql.DB) (hash, source string) {
+	var stored string
+	err := db.QueryRowContext(ctx, "SELECT hash FROM gate WHERE id = 1").Scan(&stored)
+	if err == nil {
+		stored = strings.ToLower(strings.TrimSpace(stored))
+		if len(stored) == 64 {
+			return stored, "db"
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return "", "none"
+	}
+	if params, err := function.ReadConfig(); err == nil {
+		if v, err := params.Get("SYNC_TOKEN_SHA256"); err == nil {
+			v = strings.ToLower(strings.TrimSpace(v))
+			if len(v) == 64 {
+				return v, "env"
+			}
+		}
+	}
+	return "", "none"
+}
+
+// validPassword 只要求够长、不是空白；口令由用户自己定，不做复杂度强迫。
+func validPassword(p string) bool {
+	runes := []rune(strings.TrimSpace(p))
+	return len(runes) >= 8 && len(runes) <= 128
+}
+
+// handleAuth 让网页先问一句「这台后端设过密码吗」，决定显示登录框还是注册框。不泄露任何秘密。
+func (s *server) handleAuth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		fail(w, http.StatusMethodNotAllowed, "只支持 GET")
+		return
+	}
+	if !s.allowOrigin(w, r, "web") {
+		return
+	}
+	db, ok := s.open(w)
+	if !ok {
+		return
+	}
+	defer db.Close()
+	_, source := gateState(r.Context(), db)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "registered": source != "none", "source": source})
+}
+
+// handleRegister 首次设置进入密码：只允许一次，之后要换请用已登录的会话重置。
+func (s *server) handleRegister(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		fail(w, http.StatusMethodNotAllowed, "只支持 POST")
+		return
+	}
+	if !s.allowOrigin(w, r, "web") {
+		return
+	}
+	var in struct {
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&in); err != nil && err != io.EOF {
+		fail(w, http.StatusBadRequest, "JSON 解析失败")
+		return
+	}
+	password := r.Header.Get("X-Voxance-Token")
+	if password == "" {
+		password = in.Password
+	}
+	key := "register|" + remoteIP(r)
+	if blocked, wait := s.limiter.blocked(key, time.Now()); blocked {
+		w.Header().Set("Retry-After", fmt.Sprint(wait))
+		fail(w, http.StatusTooManyRequests, "尝试太频繁，15 分钟后再试")
+		return
+	}
+	if !validPassword(password) {
+		s.limiter.fail(key, time.Now())
+		fail(w, http.StatusBadRequest, "密码至少 8 位、最多 128 位")
+		return
+	}
+	db, ok := s.open(w)
+	if !ok {
+		return
+	}
+	defer db.Close()
+	if _, source := gateState(r.Context(), db); source != "none" {
+		fail(w, http.StatusConflict, "已经设置过进入密码，请直接登录")
+		return
+	}
+	_, err := db.ExecContext(r.Context(),
+		"INSERT INTO gate(id, hash, created_at) VALUES(1, ?, ?) ON CONFLICT(id) DO NOTHING",
+		digest(strings.TrimSpace(password)), time.Now().UTC().Format(time.RFC3339))
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "保存密码失败")
+		return
+	}
+	s.limiter.reset(key)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "registered": true})
 }
 func token(n int) (string, error) {
 	b := make([]byte, n)
@@ -383,21 +497,36 @@ func (s *server) handleSession(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "设备 ID 格式不对")
 		return
 	}
-	params, err := function.ReadConfig()
-	if err != nil {
-		fail(w, http.StatusInternalServerError, "读参数失败")
+	db, ok := s.open(w)
+	if !ok {
 		return
 	}
+	defer db.Close()
 	password := r.Header.Get("X-Voxance-Token")
 	if password == "" {
 		password = in.Password
 	}
-	if !checkPassword(params, password) {
+	hash, source := gateState(r.Context(), db)
+	switch source {
+	case "none":
+		// 还没注册过：网页该显示「设置密码」，客户端该提示先上网页设一次。不算失败，不计数。
+		fail(w, http.StatusForbidden, "这台后端还没设置进入密码，请先打开网页版设置一次")
+		return
+	}
+	if !matchHash(hash, password) {
 		s.limiter.fail(key, time.Now())
 		fail(w, http.StatusUnauthorized, "密码不对")
 		return
 	}
 	s.limiter.reset(key)
+	if source == "env" {
+		// 老口令平滑迁移：第一次登录成功就把同一个摘要写进库里，之后它才是唯一来源。
+		if _, err := db.ExecContext(r.Context(),
+			"INSERT INTO gate(id, hash, created_at) VALUES(1, ?, ?) ON CONFLICT(id) DO NOTHING",
+			hash, time.Now().UTC().Format(time.RFC3339)); err != nil {
+			log.Printf("迁移老口令失败：%v", err)
+		}
+	}
 	raw, err := token(32)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "生成会话失败")
@@ -408,11 +537,6 @@ func (s *server) handleSession(w http.ResponseWriter, r *http.Request) {
 		ttl = appSessionTTL
 	}
 	expires := time.Now().UTC().Add(ttl)
-	db, ok := s.open(w)
-	if !ok {
-		return
-	}
-	defer db.Close()
 	if client == "windows" {
 		name := strings.TrimSpace(in.DeviceName)
 		if name == "" {

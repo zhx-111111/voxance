@@ -151,3 +151,57 @@ func TestStripAPIPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestPasswordPolicyAndHashMatch(t *testing.T) {
+	// 注册口令：8~128 位，首尾空白不算
+	for _, ok := range []string{"12345678", "  teacher-pass  ", strings.Repeat("a", 128)} {
+		if !validPassword(ok) {
+			t.Fatalf("%q 应当合法", ok)
+		}
+	}
+	for _, bad := range []string{"", "  ", "1234567", strings.Repeat("a", 129)} {
+		if validPassword(bad) {
+			t.Fatalf("%q 应当被拒", bad)
+		}
+	}
+	// 摘要比对：常量时间、长度不对直接否
+	h := digest("correct horse")
+	if !matchHash(h, "correct horse") || matchHash(h, "wrong") || matchHash("short", "x") {
+		t.Fatal("摘要比对结果不对")
+	}
+}
+
+func TestAuthAndRegisterRoutesAreMounted(t *testing.T) {
+	s := &server{webOrigin: "https://console.example", limiter: newFailLimiter()}
+	h := stripAPIPrefix(routes(s))
+	// 没连库时会 500，但绝不能是 404：404 说明网页「首次设置密码」这条路根本没接上
+	for _, tc := range []struct{ path, method string }{
+		{"/api/auth", http.MethodGet},
+		{"/auth", http.MethodGet},
+		{"/api/register", http.MethodPost},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{"password":"12345678"}`))
+		req.Header.Set("Origin", "https://console.example")
+		h.ServeHTTP(rec, req)
+		if rec.Code == http.StatusNotFound {
+			t.Fatalf("%s %s 不该是 404", tc.method, tc.path)
+		}
+	}
+	// GET /register 只支持 POST
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/register", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET /register 期望 405，实际 %d", rec.Code)
+	}
+}
+
+func TestWakeKeyAllowed(t *testing.T) {
+	// 唤醒词要能随设备同步，白名单漏了就永远是 400
+	if !allowedKeys["wake"] {
+		t.Fatal("allowedKeys 里缺 wake")
+	}
+	if err := validateItems(map[string]json.RawMessage{"wake": json.RawMessage(`{"phrases":["希沃希沃"],"threshold":0.25}`)}); err != nil {
+		t.Fatalf("wake 校验失败：%v", err)
+	}
+}
