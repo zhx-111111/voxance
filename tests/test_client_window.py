@@ -178,7 +178,6 @@ class _Canvas(_W):
 class _Notebook(_W):
     def add(self, child, text="", **kw):
         child.tab_text = text
-        self.children.append(child)
 
     def select(self, which):
         self.kw["selected"] = which
