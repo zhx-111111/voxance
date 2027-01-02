@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { GlassDialog, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from '@/components/liquid-glass/glass-dialog';
 import { GlassTabs } from '@/components/liquid-glass/glass-tabs';
 import { Btn, TextInput } from './ui';
-import { ConflictError, empty, getActiveDevice, listDevices, loadAll, login, logout as apiLogout, saveKey, setActiveDevice, type Device, type Key, type State } from './data';
+import { ConflictError, authState, empty, getActiveDevice, listDevices, loadAll, login, logout as apiLogout, register, saveKey, setActiveDevice, type Device, type Key, type State } from './data';
 import { StoreCtx, type Store } from './store';
 import * as Ic from './icons';
 import { BasicViews, type TabKey } from './views/basic';
@@ -21,6 +21,7 @@ const TABS: { key: ViewKey; label: string; icon: ReactNode; hint: string }[] = [
   { key: 'hotwords', label: '识别热词', icon: <Ic.IcFlame />, hint: '专有名词纠错' },
   { key: 'voiceprint', label: '声纹', icon: <Ic.IcFinger />, hint: '只认我' },
   { key: 'tts', label: '语音朗读', icon: <Ic.IcSpeaker />, hint: '把回话念出来' },
+  { key: 'wake', label: '唤醒词', icon: <Ic.IcMic />, hint: '说什么能叫醒助手' },
   { key: 'llm', label: 'AI 模型', icon: <Ic.IcChip />, hint: '接口与环境变量' },
   { key: 'sync', label: '导入导出', icon: <Ic.IcSwap />, hint: '整包备份' },
   { key: 'commands', label: '指令', icon: <Ic.IcCommand />, hint: '说一句就走本地' },
@@ -54,6 +55,7 @@ export default function App() {
   const [state, setState] = useState<State>(empty());
   const stateRef = useRef(state);
   const [phase, setPhase] = useState<'boot' | 'locked' | 'ready'>('boot');
+  const [needRegister, setNeedRegister] = useState(false);
   const [lockMsg, setLockMsg] = useState('');
   const [sessionOpen, setSessionOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
@@ -116,6 +118,10 @@ export default function App() {
   const unlock = useCallback(async (pw: string) => {
     if (!pw.trim()) { setLockMsg('先输密码'); return false; }
     try {
+      if (needRegister) {
+        await register(pw);
+        setNeedRegister(false);
+      }
       const session = await login(pw);
       const value = session.ticket || session.session;
       if (!value) throw new Error('后端没有返回会话票');
@@ -126,9 +132,11 @@ export default function App() {
       setPhase('locked');
       return false;
     }
-  }, [establish]);
+  }, [establish, needRegister]);
 
   useEffect(() => {
+    // 先问后端「设过密码吗」：没设过就把登录框换成首次注册，别让人猜密码是什么
+    authState().then((a) => setNeedRegister(!a.registered)).catch(() => setNeedRegister(false));
     const saved = sessionStorage.getItem(SESSION_KEY) || '';
     if (!saved) { setPhase('locked'); return; }
     establish(saved).catch((e) => {
@@ -183,14 +191,14 @@ export default function App() {
     macros: Object.keys(state.macros).length, marks: Object.keys(state.marks).length,
     apps: Object.keys(state.apps).length, aliases: Object.keys(state.aliases).length,
     hotwords: Object.keys(state.hotwords).length, voiceprint: state.voiceprint.enabled ? 1 : 0,
-    tts: state.tts.enabled ? 1 : 0, llm: state.llm.providers.length,
+    tts: state.tts.enabled ? 1 : 0, llm: state.llm.providers.length, wake: state.wake.phrases.length,
   };
   const current = TABS.find((t) => t.key === tab)!;
 
   return (
     <StoreCtx.Provider value={store}>
       <div className="sky" aria-hidden><i className="a" /><i className="b" /><i className="c" /></div>
-      {phase !== 'ready' ? <LockScreen phase={phase} message={lockMsg} onSubmit={unlock} /> : (
+      {phase !== 'ready' ? <LockScreen phase={phase} register={needRegister} message={lockMsg} onSubmit={unlock} /> : (
         <div className="shell">
           <div className="side-mask" data-on={navOpen} onClick={() => setNavOpen(false)} aria-hidden />
           <aside className="side" data-open={navOpen} ref={navRef} aria-label="管理站导航">
@@ -234,23 +242,33 @@ function ThemeSwitch({ mode, setMode }: { mode: ThemeMode; setMode: (m: ThemeMod
   return <GlassTabs aria-label="明暗模式" value={mode} onValueChange={(v) => setMode(v as ThemeMode)} options={[{ value: 'auto', label: '自动', icon: <Ic.IcAuto size={14} /> }, { value: 'light', label: '浅色', icon: <Ic.IcSun size={14} /> }, { value: 'dark', label: '深色', icon: <Ic.IcMoon size={14} /> }]} size="sm" />;
 }
 
-function LockScreen({ phase, message, onSubmit }: { phase: 'boot' | 'locked'; message: string; onSubmit: (pw: string) => Promise<boolean> }) {
-  const [pw, setPw] = useState(''); const [busy, setBusy] = useState(false); const [err, setErr] = useState(message);
+function LockScreen({ phase, register: reg, message, onSubmit }: { phase: 'boot' | 'locked'; register: boolean; message: string; onSubmit: (pw: string) => Promise<boolean> }) {
+  const [pw, setPw] = useState(''); const [again, setAgain] = useState(''); const [busy, setBusy] = useState(false); const [err, setErr] = useState(message);
   useEffect(() => setErr(message), [message]);
-  const go = async () => { if (busy) return; setBusy(true); setErr(''); const ok = await onSubmit(pw); setPw(''); setBusy(false); if (!ok) setErr((prev) => prev || '登录失败'); };
+  const go = async () => {
+    if (busy) return;
+    if (reg) {
+      if (pw.trim().length < 8) { setErr('密码至少 8 位'); return; }
+      if (pw !== again) { setErr('两次输入不一致'); return; }
+    }
+    setBusy(true); setErr(''); const ok = await onSubmit(pw); setPw(''); setAgain(''); setBusy(false);
+    if (!ok) setErr((prev) => prev || (reg ? '设置失败' : '登录失败'));
+  };
   return <GlassDialog open onOpenChange={() => {}}><GlassDialogContent dim={0.3} tint={0.68} blur={18}>
     <div className="locked-brand"><img src="./icon.png" alt="" /><div><div className="brand-name" style={{ fontSize: 18 }}>希沃语音 · voxance</div><div className="brand-sub">Windows 语音助手的配置台</div></div></div>
-    <GlassDialogTitle>输入进入密码</GlassDialogTitle>
-    <div style={{ marginTop: 14 }}><TextInput type="password" value={pw} onChange={setPw} placeholder="进入密码" autoComplete="current-password" autoFocus onEnter={go} /></div>
-    <div className="hint" style={{ minHeight: 20, color: err ? 'var(--bad)' : undefined }} role="alert">{phase === 'boot' ? '正在连接同步后端…' : err}</div>
-    <GlassDialogFooter><Btn tone="primary" size="md" onClick={go} className="flex-1" disabled={busy}>{busy ? '连接中…' : '进入'}</Btn></GlassDialogFooter>
+    <GlassDialogTitle>{reg ? '第一次使用：设置进入密码' : '输入进入密码'}</GlassDialogTitle>
+    <div style={{ marginTop: 14 }}><TextInput type="password" value={pw} onChange={setPw} placeholder={reg ? '新密码（至少 8 位）' : '进入密码'} autoComplete={reg ? 'new-password' : 'current-password'} autoFocus onEnter={reg ? undefined : go} /></div>
+    {reg && <div style={{ marginTop: 10 }}><TextInput type="password" value={again} onChange={setAgain} placeholder="再输一次" autoComplete="new-password" onEnter={go} /></div>}
+    <div className="hint" style={{ minHeight: 20, color: err ? 'var(--bad)' : undefined }} role="alert">
+      {phase === 'boot' ? '正在连接同步后端…' : err}
+    </div>
+    <GlassDialogFooter><Btn tone="primary" size="md" onClick={go} className="flex-1" disabled={busy}>{busy ? (reg ? '设置中…' : '连接中…') : (reg ? '设置并进入' : '进入')}</Btn></GlassDialogFooter>
   </GlassDialogContent></GlassDialog>;
 }
 
 function SessionDialog({ open, onClose, device }: { open: boolean; onClose: () => void; device: Device | null }) {
   return <GlassDialog open={open} onOpenChange={(v: boolean) => !v && onClose()}><GlassDialogContent dim={0.28} tint={0.8} blur={14}>
     <GlassDialogTitle>当前登录会话</GlassDialogTitle>
-    <GlassDialogDescription>网页只保存 12 小时会话票，不保存、显示或复制进入密码。退出时服务端会立即吊销这张票。</GlassDialogDescription>
     <div className="hint" style={{ marginTop: 16 }}>当前设备：{device?.name || '尚未连接 Windows 客户端'}<br />会话状态：有效 · 密码与 API Key 均不可见</div>
     <GlassDialogFooter><Btn tone="primary" onClick={onClose}>好</Btn></GlassDialogFooter>
   </GlassDialogContent></GlassDialog>;

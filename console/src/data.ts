@@ -16,6 +16,7 @@ export type Provider = {
 };
 export type Voiceprint = { enabled: boolean; threshold: number; followup: number; enrolled_at: string };
 export type Tts = { enabled: boolean; rate: number; voice: string };
+export type Wake = { phrases: string[]; threshold: number };
 export type State = {
   macros: Record<string, Macro>;
   marks: Record<string, Mark>;
@@ -25,8 +26,9 @@ export type State = {
   hotwords: Record<string, string>;
   voiceprint: Voiceprint;
   tts: Tts;
+  wake: Wake;
 };
-export const KEYS = ['macros', 'marks', 'apps', 'aliases', 'llm', 'hotwords', 'voiceprint', 'tts'] as const;
+export const KEYS = ['macros', 'marks', 'apps', 'aliases', 'llm', 'hotwords', 'voiceprint', 'tts', 'wake'] as const;
 export type Key = (typeof KEYS)[number];
 export type Device = { id: string; name: string; public_key: string; last_seen: string };
 export type CrashReport = { id: number; device_id: string; version: string; message: string; stack: string; created_at: string };
@@ -35,6 +37,7 @@ export const empty = (): State => ({
   macros: {}, marks: {}, apps: {}, aliases: {}, llm: { providers: [] }, hotwords: {},
   voiceprint: { enabled: false, threshold: 0.62, followup: 30, enrolled_at: '' },
   tts: { enabled: true, rate: 200, voice: '' },
+  wake: { phrases: ['希沃希沃', 'seewoseewo'], threshold: 0.25 },
 });
 
 export function normLlm(v: any): { providers: Provider[] } {
@@ -72,6 +75,33 @@ export function normTts(v: any): Tts {
   if (!Number.isFinite(rate)) rate = 200;
   return { enabled: !(o.enabled === false || String(o.enabled).toLowerCase() === 'false'), rate: Math.max(120, Math.min(320, rate)), voice: typeof o.voice === 'string' ? o.voice.trim() : '' };
 }
+export const MAX_WAKE_PHRASES = 6;
+export const MAX_WAKE_LEN = 20;
+
+export function cleanPhrases(value: any): string[] {
+  const raw: any[] = typeof value === 'string' ? String(value).split(/[，,;；|、]+/) : Array.isArray(value) ? value : [];
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const text = item.trim().slice(0, MAX_WAKE_LEN);
+    if (!text) continue;
+    if (out.some((x) => x.toLowerCase() === text.toLowerCase())) continue;
+    out.push(text);
+    if (out.length >= MAX_WAKE_PHRASES) break;
+  }
+  return out;
+}
+
+export function normWake(v: any): Wake {
+  const o = v && typeof v === 'object' ? v : {};
+  const phrases = cleanPhrases(o.phrases ?? o.phrase);
+  let threshold = Number(o.threshold);
+  if (!Number.isFinite(threshold) || threshold < 0.1 || threshold > 0.6) threshold = 0.25;
+  return {
+    phrases: phrases.length ? phrases : ['希沃希沃', 'seewoseewo'],
+    threshold: Math.round(threshold * 100) / 100,
+  };
+}
 export function normalise(items: any): State {
   const base = empty();
   const src = items && typeof items === 'object' ? items : {};
@@ -82,6 +112,7 @@ export function normalise(items: any): State {
   base.llm = normLlm(base.llm);
   base.voiceprint = normVoiceprint(base.voiceprint);
   base.tts = normTts(base.tts);
+  base.wake = normWake(base.wake);
   for (const k of ['macros', 'marks', 'apps', 'aliases', 'hotwords'] as const) {
     if (!base[k] || typeof base[k] !== 'object') (base as any)[k] = {};
   }
@@ -141,6 +172,13 @@ async function request(path: string, method: 'GET' | 'POST' | 'DELETE', ticket =
   throw new Error(lastErr || '请求失败');
 }
 
+export async function authState(): Promise<{ registered: boolean; source: 'db' | 'env' | 'none' }> {
+  const body = await request('/auth', 'GET');
+  return { registered: !!body.registered, source: body.source || (body.registered ? 'db' : 'none') };
+}
+export async function register(password: string): Promise<{ ok: boolean }> {
+  return request('/register', 'POST', '', { password });
+}
 export async function login(password: string) {
   return request('/session', 'POST', '', { password, client: 'web' }) as Promise<{ ok: true; ticket?: string; session?: string; expires_in?: number }>;
 }
