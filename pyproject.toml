@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "voxance"
-version = "0.1.1"
+version = "0.1.2"
 description = "Windows 桌面语音助手：唤醒词 + 中文识别 + 网格点选 + OpenAI 兼容大模型"
 readme = "README.md"
 requires-python = ">=3.10"
