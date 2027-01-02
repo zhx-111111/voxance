@@ -1,7 +1,9 @@
 """voxance 客户端：装在本机上的设置窗口。
 
-三个页签，都是「改了马上生效」，不用重启语音待命：
+四个页签，都是「改了马上生效」，不用重启语音待命：
 
+  · 开始使用 —— 装完必做的三步：下模型、开开机待命、通麦克风权限。
+    后两步直接 `ms-settings:` 跳到系统设置页，不用自己去一层层点。
   · 本机应用 —— 显示扫描到的路径（开始菜单 / 商店应用 / 卸载注册表），
     选中一条就能一键存成应用别名，以后说别名就能开。
   · 应用别名 —— 增删改 data/apps.json（和网页管理站、云同步是同一份）。
@@ -22,7 +24,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from . import apps, clientlogic as L, config, index, paths as P, voiceprint
+from . import apps, clientlogic as L, config, envcheck, index, paths as P, voiceprint
 
 try:  # 没有 tkinter 的机器（少数 Linux 服务器）也要能 import 这个模块
     import tkinter as tk
@@ -82,6 +84,8 @@ class Client:
         self._q: queue.Queue = queue.Queue()
         self._scanning = False
         self._voicing = False
+        self._downloading = False
+        self._mic_checked = False
         self.cloud = self._make_cloud()
 
         self.font = _pick_font(root, 10)
@@ -148,13 +152,16 @@ class Client:
         self.book = ttk.Notebook(self.root)
         self.book.pack(fill="both", expand=True, padx=16, pady=6)
 
+        tab0 = tk.Frame(self.book, bg=BG)
         tab1 = tk.Frame(self.book, bg=BG)
         tab2 = tk.Frame(self.book, bg=BG)
         tab3 = tk.Frame(self.book, bg=BG)
+        self.book.add(tab0, text="  开始使用  ")
         self.book.add(tab1, text="  本机应用  ")
         self.book.add(tab2, text="  应用别名  ")
         self.book.add(tab3, text="  声纹  ")
 
+        self._build_setup_tab(tab0)
         self._build_apps_tab(tab1)
         self._build_alias_tab(tab2)
         self._build_voice_tab(tab3)
@@ -175,6 +182,151 @@ class Client:
                          activebackground=LINE, activeforeground=FG,
                          relief="flat", bd=0, padx=14, pady=6, cursor="hand2",
                          font=self.font)
+
+    # ------------------------------------------------------------ 开始使用页
+
+    def _build_setup_tab(self, parent: Any) -> None:
+        """装完必做的三步。模型和麦克风是「能不能用」，待命是「下次开机还用不用管」。"""
+        intro = tk.Frame(parent, bg=CARD)
+        intro.pack(fill="x", padx=12, pady=(12, 6))
+        tk.Label(intro, text="装完先用这三步", bg=CARD, fg=ACCENT, font=self.font_big,
+                 anchor="w").pack(fill="x", padx=16, pady=(14, 2))
+        tk.Label(intro,
+                 text="模型不在安装包里（识别约 230MB）、开机待命默认关闭、麦克风受系统隐私设置管。"
+                      "这三件事都能在这里直接办，不用记命令行。",
+                 bg=CARD, fg=MUTED, font=self.font_small, anchor="w",
+                 justify="left").pack(fill="x", padx=16, pady=(0, 12))
+
+        act1, self.model_lbl = self._setup_row(
+            parent, "1", "识别与唤醒模型",
+            "没下过就喊不应（在「声音」上没反应）。下载时可以用别的页签，不影响录音设置。")
+        self.model_btn = self._button(act1, "下载模型（约 230MB）", self._download_models,
+                                      primary=True)
+        self.model_btn.pack(side="left")
+        self._button(act1, "只检查状态", self._refresh_setup).pack(side="left", padx=8)
+
+        act2, self.startup_lbl = self._setup_row(
+            parent, "2", "开机待命",
+            "商店规则不允许装完就自启，要在系统「启动」页里打开一次「希沃语音待命」。")
+        self._button(act2, "打开启动设置", self._open_startup, primary=True).pack(side="left")
+        self._button(act2, "复制说法", lambda: self._copy("设置 → 应用 → 启动")).pack(
+            side="left", padx=8)
+
+        act3, self.mic_lbl = self._setup_row(
+            parent, "3", "麦克风权限",
+            "隐私设置挡住时，设备列表里还看得见麦克风，一录音就失败，报错也很含糊。")
+        self._button(act3, "打开麦克风权限", self._open_mic, primary=True).pack(
+            side="left", padx=(0, 8))
+        self._button(act3, "检测麦克风", self._probe_mic).pack(side="left")
+
+        tk.Label(parent,
+                 text="大模型接口与 Key 在网页管理站「AI 模型」里填（配过会云同步下来）；"
+                      "不填也能用网格、标记、固定短语这些离线能力。",
+                 bg=BG, fg=MUTED, font=self.font_small, anchor="w",
+                 justify="left").pack(fill="x", padx=12, pady=(8, 0))
+
+    def _setup_row(self, parent: Any, num: str, title: str, hint: str):
+        """一行一步：标题 + 右侧状态 + 说明 + 按钮条。返回（按钮条, 状态标签）。"""
+        card = tk.Frame(parent, bg=CARD)
+        card.pack(fill="x", padx=12, pady=4)
+        top = tk.Frame(card, bg=CARD)
+        top.pack(fill="x", padx=16, pady=(10, 0))
+        tk.Label(top, text=f"{num}. {title}", bg=CARD, fg=FG, font=self.font,
+                 anchor="w").pack(side="left")
+        state = tk.Label(top, text="检查中…", bg=CARD, fg=MUTED, font=self.font_small,
+                         anchor="e")
+        state.pack(side="right")
+        tk.Label(card, text=hint, bg=CARD, fg=MUTED, font=self.font_small, anchor="w",
+                 justify="left").pack(fill="x", padx=16)
+        bar = tk.Frame(card, bg=CARD)
+        bar.pack(fill="x", padx=16, pady=(8, 12))
+        return bar, state
+
+    def _refresh_setup(self) -> None:
+        try:
+            st = envcheck.model_status(self.data_dir)
+        except Exception as e:
+            self.model_lbl.configure(text=f"查不到：{e}", fg=ERR)
+            return
+        if st["ready"]:
+            self.model_lbl.configure(text="已就绪", fg=OK)
+            try:
+                self.model_btn.configure(state="disabled", text="模型已在本地")
+            except Exception:
+                pass
+        else:
+            self.model_lbl.configure(text="缺 " + "、".join(st["missing"]), fg=WARN)
+            try:
+                self.model_btn.configure(state="normal", text="下载模型（约 230MB）")
+            except Exception:
+                pass
+        if not getattr(self, "_mic_checked", False):
+            self.mic_lbl.configure(text="点「检测麦克风」试一下", fg=MUTED)
+        self.startup_lbl.configure(
+            text="要手动开一次" if envcheck.is_windows() else "只在 Windows 有效", fg=MUTED)
+
+    def _download_models(self) -> None:
+        if self._downloading:
+            self._status("模型正在下载，下完会在这里提示")
+            return
+        self._downloading = True
+        try:
+            self.model_btn.configure(state="disabled", text="正在下载…")
+        except Exception:
+            pass
+        self.model_lbl.configure(text="下载中…", fg=ACCENT)
+        self._status("开始下载模型，过程中可以继续用别的页签")
+
+        def work() -> None:
+            try:
+                envcheck.download_models(self.data_dir,
+                                         lambda t: self._q.put(("setup", t)))
+            except Exception as e:
+                self._q.put(("error", f"下载模型失败：{e}"))
+            finally:
+                self._q.put(("modelbusy", None))
+
+        threading.Thread(target=work, daemon=True, name="models").start()
+
+    def _open_startup(self) -> None:
+        ok, detail = envcheck.open_settings("startup")
+        if ok:
+            self.startup_lbl.configure(text="设置页已打开", fg=ACCENT)
+            self._status(envcheck.startup_hint())
+        else:
+            self.startup_lbl.configure(text="没打开，手动去设置", fg=WARN)
+            self._status(f"{detail}｜手动：设置 → 应用 → 启动")
+
+    def _open_mic(self) -> None:
+        ok, detail = envcheck.open_settings("microphone")
+        if ok:
+            self.mic_lbl.configure(text="设置页已打开：允许桌面应用访问麦克风", fg=ACCENT)
+            self._status("在打开的页面里把「让桌面应用访问你的麦克风」打开，再点「检测麦克风」")
+        else:
+            self.mic_lbl.configure(text="没打开，手动去设置", fg=WARN)
+            self._status(f"{detail}｜手动：设置 → 隐私和安全性 → 麦克风")
+
+    def _probe_mic(self) -> None:
+        self._mic_checked = True
+        self.mic_lbl.configure(text="检测中…", fg=MUTED)
+
+        def work() -> None:
+            try:
+                res = envcheck.mic_status()
+            except Exception as e:
+                res = {"state": "unknown", "detail": f"检测失败：{e}"}
+            self._q.put(("mic", res))
+
+        threading.Thread(target=work, daemon=True, name="mic").start()
+
+    def _copy(self, text: str) -> None:
+        """把「去哪个设置页」这句话塞进剪贴板：说给同事听或照着手点都方便。"""
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+            self._status(f"已复制：{text}")
+        except Exception:
+            self._status(text)
 
     # ------------------------------------------------------------ 本机应用页
 
@@ -702,6 +854,7 @@ class Client:
         self.sync_lbl.configure(text=text)
 
     def _refresh_all(self) -> None:
+        self._refresh_setup()
         self._fill_tree()
         self._fill_alias_tree()
         self._refresh_voice()
@@ -737,6 +890,17 @@ class Client:
                     self._sync_text(str(payload))
                 elif kind == "syncfail":
                     self._sync_text(str(payload))
+                elif kind == "setup":
+                    self._status(str(payload))
+                elif kind == "modelbusy":
+                    self._downloading = False
+                    self._refresh_setup()
+                elif kind == "mic":
+                    res = payload or {}
+                    state = res.get("state", "unknown")
+                    color = OK if state == "ok" else (ERR if state in ("blocked", "error") else WARN)
+                    self.mic_lbl.configure(text=envcheck.mic_hint(state), fg=color)
+                    self._status(res.get("detail") or "")
         except queue.Empty:
             pass
         self.root.after(150, self._pump)
