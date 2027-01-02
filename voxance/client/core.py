@@ -225,8 +225,10 @@ class Client(SetupTab, AppsTab, AliasesTab, VoiceTab, TtsTab, CommandsTab, Healt
         self.page_eyebrow.pack(anchor="w")
         self.page_title = rt.tk.Label(intro, text="开始使用", bg=p["bg"], fg=p["fg"], font=self.font_h1)
         self.page_title.pack(anchor="w", pady=(3, 0))
+        # 副标题只在 TAB_META 里写了才显示（现在统一不写，界面上只留标题）
         self.page_sub = rt.tk.Label(intro, text=TAB_META[0][1], bg=p["bg"], fg=p["muted"], font=self.font)
-        self.page_sub.pack(anchor="w", pady=(2, 0))
+        if TAB_META[0][1]:
+            self.page_sub.pack(anchor="w", pady=(2, 0))
 
         # 图标页签
         self.book = rt.ttk.Notebook(self.root, takefocus=0)
@@ -275,7 +277,11 @@ class Client(SetupTab, AppsTab, AliasesTab, VoiceTab, TtsTab, CommandsTab, Healt
         if 0 <= idx < len(TAB_META):
             title, sub = TAB_META[idx]
             self.page_title.configure(text=title)
-            self.page_sub.configure(text=sub)
+            if sub:
+                self.page_sub.configure(text=sub)
+                self.page_sub.pack(anchor="w", pady=(2, 0))
+            else:
+                self.page_sub.pack_forget()
             for i, pair in self._tab_icons.items():
                 on = pair[1] if i == idx else pair[0]
                 if on is None:
