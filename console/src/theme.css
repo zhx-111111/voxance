@@ -1137,9 +1137,15 @@ html:not(.dark) .nav-item[data-on='true'] {
 .step button { min-width: 25px; min-height: 28px; border-radius: 7px; }
 .step button:disabled { opacity: .3; cursor: default; }
 .step button[title^="在 Windows"] { font-size: 11px; color: var(--acc); }
-button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible {
+button:focus-visible, a:focus-visible, summary:focus-visible {
   outline: 2px solid var(--acc);
   outline-offset: 3px;
+}
+/* 输入框不要蓝框：点一下就出现一圈描边，手机上尤其刺眼。焦点感由玻璃本身的高光给。 */
+input:focus, input:focus-visible, textarea:focus, textarea:focus-visible,
+select:focus, select:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 @media (min-width: 700px) and (max-width: 1024px) {
   .shell { padding: 24px 28px 64px; }
