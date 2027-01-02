@@ -4,11 +4,18 @@
 """
 from __future__ import annotations
 
+import faulthandler
+import os
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+# CI 上如果后面哪一项把线程卡住了，光看日志只会停在那里不动。挂一个看门狗：
+# 每 5 分钟把所有线程的栈打到 stderr，日志里就能直接看出卡在哪个测试。
+if os.environ.get("CI"):
+    faulthandler.dump_traceback_later(300, repeat=True)
 
 from voxance import commands, dictation, targets  # noqa: E402
 from voxance.router import Router, _cn_to_int  # noqa: E402
