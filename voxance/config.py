@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import paths, ttssettings
+from . import paths, ttssettings, wakesettings
 
 # 安装根与可写目录的判定统一放在 paths 里：装进 MSIX 后程序目录只读，
 # data/ 必须落到 %LOCALAPPDATA%\voxance\data，不能靠 __file__ 拼路径。
@@ -263,6 +263,8 @@ class Config:
         lf = llm_file(data_dir)
         # 朗读设置：环境变量优先，没配就用 data/tts.json（窗口和网页改的都是它）
         ts = ttssettings.settings(ttssettings.file_path(), lang=lang)
+        # 唤醒词：环境变量优先，没配就用 data/wake.json（网页和窗口改的都是它）
+        ws = wakesettings.settings(wakesettings.file_path(), lang=lang)
         providers = llm_profiles(lf)
 
         # 环境变量还是老大：给了 Key 就排到第一位，其余照旧当备用
@@ -299,9 +301,9 @@ class Config:
             asr_device=os.environ.get("VOXANCE_INPUT_DEVICE", "").strip() or None,
             wake_enabled=_bool("VOXANCE_WAKE", False),
             # 中文写法和英文拼写各给一条，谁命中都算唤醒
-            wake_phrase=_str("VOXANCE_WAKE_PHRASE", "希沃希沃,seewoseewo" if lang == "zh" else "seewoseewo"),
+            wake_phrase=_str("VOXANCE_WAKE_PHRASE", wakesettings.phrase_text(ws["phrases"])),
             wake_dir=_str("VOXANCE_WAKE_DIR", "sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01"),
-            wake_threshold=_float("VOXANCE_WAKE_THRESHOLD", 0.25),
+            wake_threshold=_float("VOXANCE_WAKE_THRESHOLD", ws["threshold"]),
             wake_score=_float("VOXANCE_WAKE_SCORE", 1.0),
             hotkey=_str("VOXANCE_HOTKEY", "<ctrl>+<alt>+<space>"),
             dictate_hotkey=_str("VOXANCE_DICTATE_HOTKEY", "<ctrl>+<alt>+d"),

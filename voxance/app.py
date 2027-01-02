@@ -17,7 +17,7 @@ import time
 
 import numpy as np
 
-from . import apps, cloud, crash, fileindex, macros, ttssettings, tools
+from . import apps, cloud, crash, fileindex, macros, ttssettings, wakesettings, tools
 from .audio import Recorder, Transcriber, log_audio_devices, resolve_input_device
 from .config import Config
 from .dictation import AliasTable, is_stop, postprocess
@@ -84,6 +84,7 @@ class VoxanceApp:
         self.cloud = cloud.Cloud(cfg.sync_url, cfg.sync_token, cfg.data_dir, gate=cfg.sync_gate)
         self.hud = Hud(cfg.hud_enabled, level_fn=self._mic_level)
         self._tts_mtime = -1.0   # 朗读设置的 mtime 基线，主循环里用来热重载
+        self._wake_mtime = -1.0  # 唤醒词设置的 mtime 基线，改了就地重建唤醒监听
 
         self._busy = threading.Lock()
         self._dictating = False
@@ -243,11 +244,28 @@ class VoxanceApp:
         try:
             while self._running:
                 self._tts_watch()
+                self._wake_watch()
                 time.sleep(0.2)
         except KeyboardInterrupt:
             pass
         finally:
             self.shutdown()
+
+    def _wake_watch(self) -> None:
+        """唤醒词热重载：窗口或网页改了 data/wake.json，主循环下一拍就换监听器。
+
+        和朗读设置一样只看 mtime：没改就不解析，改了才走整条重读配置的路。
+        """
+        path = wakesettings.file_path()
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        if mtime == self._wake_mtime:
+            return
+        self._wake_mtime = mtime
+        self._apply_cfg()
+        log.info("唤醒词设置已重新载入：%s", self.cfg.wake_phrase)
 
     def _tts_watch(self) -> None:
         """朗读设置的热重载：网页或窗口改了 tts.json，2 秒内跟上，不用重启待命。

@@ -18,11 +18,11 @@ from . import device as device_mod
 
 log = logging.getLogger("voxance.cloud")
 
-KEYS = ("macros", "marks", "apps", "aliases", "llm", "hotwords", "voiceprint", "tts")
+KEYS = ("macros", "marks", "apps", "aliases", "llm", "hotwords", "voiceprint", "tts", "wake")
 FILES = {
     "macros": "macros.json", "marks": "marks.json", "apps": "apps.json",
     "aliases": "aliases.json", "llm": "llm.json", "hotwords": "hotwords.json",
-    "voiceprint": "voiceprint.json", "tts": "tts.json",
+    "voiceprint": "voiceprint.json", "tts": "tts.json", "wake": "wake.json",
 }
 
 
