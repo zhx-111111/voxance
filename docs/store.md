@@ -142,7 +142,9 @@ Copy-Item packaging\identity.example.json packaging\identity.json
 按"最可能被卡"排序，每条都给了应对：
 
 1. **首次启动没反应** —— 模型没下，喊不应。审核员点开就以为坏了。
-   应对：描述里第一段写「首次运行先执行 `voxance.exe --prepare`」；
+   应对：描述里第一段写「首次运行先开设置窗口（`voxance.exe --client`），在「开始使用」页点
+   『下载识别模型』」——这条是给审核员最省事的路，点一次按钮就走完，不用碰命令行；
+   命令行等价物 `voxance.exe --prepare`（清单里已声明 `appExecutionAlias`，cmd 里直接能敲）；
    `_banner()` 会在日志里提示模型缺失；模型下载失败是降级而不是崩溃（已核过 `ensure_*` 返回 None 的路径）。
 2. **麦克风常驻** —— 会触发隐私问询。应对：隐私政策写清「音频不出本机、不落盘、不上传」，
    只有转成文字后才发给用户自己配置的模型接口。
@@ -155,10 +157,18 @@ Copy-Item packaging\identity.example.json packaging\identity.json
 7. **包体积 / 审核环境网络** —— 模型不进包已经规避了大头；审核机上没模型也能启动。
 8. **「看不出是个应用」** —— 从开始菜单点开是待命进程，没有窗口，容易被判「点了没反应」。
    应对：描述里写「设置界面：`voxance.exe --client`」，并在「Notes for certification」里
-   给审核员这条命令；窗口里能直接看到本机应用清单，比日志更能说明它在干活。
+   给审核员这条命令；窗口首个页签「开始使用」就把三件事摆出来（模型状态、待命开关、麦克风状态），
+   比日志更能说明它在干活。
 9. **首次开窗自动建桌面图标** —— 商店政策不禁止，但要能解释：只在第一次开设置窗口时建
    `希沃语音 客户端.lnk`，指向应用自己的 exe，不写注册表、不驻留；用户删掉后不会自动重建
    （marker 记在 `%LOCALAPPDATA%\voxance\desktop-shortcut.done`），也能用 `VOXANCE_NO_SHORTCUT=1` 关掉。
+10. **待命要用户在系统里自己开** —— 清单 `startupTask Enabled="false"`，商店规则不允许替用户开。
+   应对：客户端「开始使用」第 2 行有按钮，直接 `ms-settings:startupapps` 跳到系统设置的开机启动页，
+   旁边给出「要在列表里找到『希沃语音』并打开」的原话，用户不用自己在一堆设置项里找。
+11. **麦克风权限** —— Windows 隐私设置挡住时，录音会直接失败（错误码 -9999 / access denied）。
+   应对：客户端「开始使用」第 3 行先 `mic_status()` 真开 0.16 秒流探一次，判 `blocked` 就写
+   「被 Windows 隐私设置挡住」并给按钮跳 `ms-settings:privacy-microphone`；
+   「Notes for certification」里写一句：审核机若禁用麦克风，请在设置里为本应用打开。
 
 ## 七、常见错误
 
