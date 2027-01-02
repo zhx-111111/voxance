@@ -16,7 +16,7 @@ jobs:
         run: |
           mkdir imported
           unzip -q source-import.zip -d imported
-          rsync -a --delete --exclude='.git' --exclude='source-import.zip' --exclude='.github/workflows/import-source.yml' imported/ ./
+          rsync -a --delete --exclude='.git' --exclude='source-import.zip' --exclude='imported' --exclude='.github/workflows/import-source.yml' imported/ ./
           rm -rf imported source-import.zip .github/workflows/import-source.yml
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
