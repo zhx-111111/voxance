@@ -475,8 +475,24 @@ class VoxanceApp:
             pyautogui.click(button="right", clicks=times)
         elif value.startswith("double_click:"):
             pyautogui.doubleClick()
+        elif value.startswith("triple_click:"):
+            pyautogui.click(clicks=3)
+        elif value.startswith("long_press:"):
+            # times 在这里是秒数（「长按两秒」），默认按住 0.8 秒
+            self._long_press(0.8 if times <= 1 else float(times))
         elif value == "screenshot":
             self._save_screenshot()
+
+    @staticmethod
+    def _long_press(seconds: float = 0.8) -> None:
+        """在鼠标当前位置按住不放：按下、等、松开。"""
+        import pyautogui
+
+        pyautogui.mouseDown()
+        try:
+            time.sleep(max(0.2, min(float(seconds), 10.0)))
+        finally:
+            pyautogui.mouseUp()
 
     def _save_screenshot(self) -> None:
         shot = tools.grab_screen()

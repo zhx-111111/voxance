@@ -12,6 +12,7 @@ import logging
 import os
 import platform
 import subprocess
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -103,6 +104,25 @@ def _press(combo: str, times: int = 1) -> None:
         pyautogui.hotkey(*mapped) if len(mapped) > 1 else pyautogui.press(mapped[0])
         if i + 1 < times:
             time.sleep(0.05)
+
+
+def press_and_hold(x: float, y: float, seconds: float = 0.8,
+                   button: str = "left") -> tuple[str, bool]:
+    """在坐标处按住不放再松开：Windows 上右键菜单、拖动前的「长按」都靠它。"""
+    import pyautogui  # 延迟导入：Linux 上没装 pyautogui 也能跑纯逻辑
+
+    hold = max(0.2, min(float(seconds or 0.8), 10.0))
+    try:
+        pyautogui.moveTo(int(x), int(y), duration=0.1)
+        pyautogui.mouseDown(button=button)
+        try:
+            time.sleep(hold)
+        finally:
+            pyautogui.mouseUp(button=button)
+    except Exception as e:
+        log.warning("长按失败：%s", e)
+        return f"长按失败：{e}", False
+    return f"已在 ({int(x)}, {int(y)}) 按住 {hold:.1f} 秒", True
 
 
 def click_at(x: float, y: float, button: str = "left", clicks: int = 1) -> tuple[str, bool]:
@@ -387,8 +407,13 @@ _B = {"type": "boolean"}
 
 OPENAI_TOOLS: list[dict[str, Any]] = [
     _tool("screenshot", "重新截一张当前屏幕，返回尺寸与说明。看不清屏幕时用它。", {}, []),
-    _tool("click_at", "在屏幕像素坐标处点击。", {"x": _N, "y": _N, "button": _S, "clicks": _I}, ["x", "y"]),
-    _tool("move_to", "把鼠标移到坐标，不点击。", {"x": _N, "y": _N}, ["x", "y"]),
+    _tool("click_at",
+          "在屏幕像素坐标处点击。clicks 是连击次数：点三下/点三次给 3，双击给 2。",
+          {"x": _N, "y": _N, "button": _S, "clicks": _I}, ["x", "y"]),
+    _tool("move_to", "把鼠标移到坐标并停住（悬停），不点击。", {"x": _N, "y": _N}, ["x", "y"]),
+    _tool("press_and_hold",
+          "在坐标处按住不放再松开（长按）。seconds 是按住多久，默认 0.8 秒，最长 10 秒。",
+          {"x": _N, "y": _N, "seconds": _N, "button": _S}, ["x", "y"]),
     _tool("drag", "从起点拖到终点（框选、拖文件）。", {"x1": _N, "y1": _N, "x2": _N, "y2": _N}, ["x1", "y1", "x2", "y2"]),
     _tool("scroll", "滚动屏幕，向下为正。", {"amount": _I}, []),
     _tool("type_text", "在当前焦点处输入文字（会走粘贴，速度快且支持中文）。", {"text": _S}, ["text"]),
@@ -453,6 +478,10 @@ def call(name: str, args: dict[str, Any]) -> tuple[str, bool]:
         if name == "screenshot":
             w, h = screen_size()
             return f"屏幕 {w}x{h}，新截图附在下一步。", True
+        if name == "press_and_hold":
+            return press_and_hold(args["x"], args["y"],
+                                  float(args.get("seconds", 0.8)),
+                                  args.get("button", "left"))
         if name == "click_at":
             return click_at(args["x"], args["y"], args.get("button", "left"), int(args.get("clicks", 1)))
         if name == "move_to":
