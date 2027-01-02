@@ -38,7 +38,7 @@ const (
 	maxBody       = 4 << 20
 	maxKeyValue   = 256 << 10
 	maxCiphertext = 16 << 10
-	webSessionTTL = 12 * time.Hour
+	webSessionTTL = 72 * time.Hour
 	appSessionTTL = 30 * 24 * time.Hour
 )
 
