@@ -1,0 +1,89 @@
+name: ci
+
+# 任何一端改动都跑对应检查；PyInstaller 出包前另有 PYZ 模块对账。
+on:
+  push:
+    branches: [main]
+    paths:
+      - "voxance/**"
+      - "tests/**"
+      - "scripts/**"
+      - "console/**"
+      - "voxance-config-api/**"
+      - "requirements*.txt"
+      - "pyproject.toml"
+      - ".github/workflows/ci.yml"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+      VOXANCE_SYNC_URL: ""
+      VOXANCE_SYNC_GATE: ""
+      VOXANCE_SYNC_TOKEN: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: 装依赖与检查器
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+      - name: 全模块语法检查
+        run: python -m compileall -q voxance tests scripts
+      - name: pyflakes（未定义名字和无用导入都拦截）
+        run: python -m pyflakes voxance tests scripts
+      - name: mypy 宽松类型检查
+        run: python -m mypy voxance
+      - name: 单元测试
+        run: python -m unittest discover -s tests -v
+
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: voxance-config-api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.x"
+          cache-dependency-path: voxance-config-api/go.sum
+      - run: go test ./...
+
+  console:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+      - name: 指令表必须同源
+        run: python scripts/gen_command_ts.py --check
+      - name: 类型检查与 PWA 生产构建
+        working-directory: console
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm run build
