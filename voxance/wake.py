@@ -105,6 +105,11 @@ class WakeListener:
     def phrase(self) -> str:
         return "、".join(self.phrases)
 
+    @property
+    def running(self) -> bool:
+        """监听线程是否已经起来；配置换了要按这个决定新监听器要不要自动开。"""
+        return self._thread is not None
+
     # ---------------- 生命周期 ----------------
 
     def start(self) -> None:

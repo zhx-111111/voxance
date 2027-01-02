@@ -21,8 +21,14 @@ class NormTagTest(unittest.TestCase):
     def test_写法归一(self) -> None:
         if not HAVE_WAKE:
             self.skipTest("缺 numpy / sounddevice")
-        want = "seewoseewo"
-        for raw in ("seewo seewo", "seewo-seewo", "seewo_seewo", " SeeWo ", "seewo.seewo"):
+        cases = {
+            "seewo seewo": "seewoseewo",
+            "seewo-seewo": "seewoseewo",
+            "seewo_seewo": "seewoseewo",
+            "seewo.seewo": "seewoseewo",
+            " SeeWo ": "seewo",          # 单个词带空格归一成一个，不该被当成重复
+        }
+        for raw, want in cases.items():
             self.assertEqual(wake._norm_tag(raw), want, raw)
 
     def test_中文原样(self) -> None:

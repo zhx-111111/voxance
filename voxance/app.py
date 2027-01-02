@@ -138,6 +138,73 @@ class VoxanceApp:
             apps.install_user(self.cfg.apps_file)
         except Exception as e:
             log.warning("重载应用别名失败：%s", e)
+        self._apply_cfg()
+
+    @staticmethod
+    def _wake_sig(cfg: Config) -> tuple:
+        """唤醒相关的全部可调项；有一个变了就得换监听器。"""
+        return (
+            bool(cfg.wake_enabled),
+            cfg.wake_phrase,
+            str(cfg.resolve_wake_dir()),
+            float(cfg.wake_threshold),
+            float(cfg.wake_score),
+        )
+
+    def _rebuild_wake(self, cfg: Config) -> None:
+        """唤醒词/阈值换了就整个换掉监听器。
+
+        sherpa 的 keyword threshold 是在建流时传进去的，改属性对已经在跑的流无效，
+        所以只能停掉旧的、按新参数建一个新的；原来在跑就自动接着跑。
+        """
+        old = self.wake
+        was_running = bool(old is not None and old.running)
+        if old is not None:
+            try:
+                old.stop()
+            except Exception as e:
+                log.warning("停旧唤醒监听失败：%s", e)
+        self.wake = None
+        if cfg.wake_enabled:
+            from .wake import WakeListener
+
+            dev, _name = resolve_input_device(cfg.asr_device)
+            self.wake = WakeListener(
+                cfg.wake_phrase, self.on_wake,
+                model_dir=cfg.resolve_wake_dir(), device=dev,
+                threshold=cfg.wake_threshold, score=cfg.wake_score,
+            )
+            if was_running:
+                self.wake.start()
+            log.info("唤醒监听已按新配置重建：%s，阈值 %.2f", cfg.wake_phrase, cfg.wake_threshold)
+        else:
+            log.info("唤醒监听已按新配置关闭")
+
+    def _apply_cfg(self) -> None:
+        """主配置热替换：网页推下来的模型/朗读/停止口令/唤醒参数当场生效。
+
+        识别引擎和麦克风是进程启动时绑死的（sherpa 模型、sounddevice 流），
+        这两项照旧要重启，所以只记一条日志，不假装换好了。
+        """
+        try:
+            new = Config.from_env()
+        except Exception as e:
+            log.warning("重读主配置失败，继续用旧的：%s", e)
+            return
+        old = self.cfg
+        if self._wake_sig(new) != self._wake_sig(old):
+            self._rebuild_wake(new)
+        if new.stop_phrase != old.stop_phrase:
+            self.router = Router(lambda: self.marks.names(), new.stop_phrase,
+                                 macro_names=lambda: self.macros.names())
+            log.info("停止口令已换成：%s", new.stop_phrase)
+        if (new.asr_engine, new.asr_model, new.asr_device) != (
+                old.asr_engine, old.asr_model, old.asr_device):
+            log.info("识别引擎/模型/麦克风变了，需要重启 voxance 才生效")
+        self.cfg = new
+        # 模型层自己也盯着 llm.json，但这里顺手把指针换掉，免得它多读一次旧配置
+        if getattr(self, "llm", None) is not None and hasattr(self.llm, "cfg"):
+            self.llm.cfg = new
 
     def _push_cloud(self) -> None:
         """本机改了东西就整包推上去，后台线程做，不挡下一步操作。"""
