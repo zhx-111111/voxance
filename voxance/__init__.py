@@ -8,5 +8,5 @@
 sherpa-onnx KWS（中文免训练），识别默认 SenseVoice（中文强）。
 """
 
-__version__ = "0.1.4"
+__version__ = "0.1.5"
 __app_name__ = "voxance"

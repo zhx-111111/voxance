@@ -28,7 +28,7 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
-from . import apps, clientlogic as L, config, envcheck, index, paths as P, ttssettings, ui_kit, voiceprint
+from . import apps, clientlogic as L, cmdhelp, config, envcheck, index, paths as P, ttssettings, ui_kit, voiceprint
 
 try:  # 没有 tkinter 的机器（少数 Linux 服务器）也要能 import 这个模块
     import tkinter as tk
@@ -61,6 +61,7 @@ TAB_META = (
     ("应用别名", "口头说法与启动程序的对应表，和网页管理站、云同步共用同一份"),
     ("声纹", "只认你的声音：开关、相似度阈值、免唤醒续说与本机声纹模板"),
     ("朗读", "把助手的回话念出来：开关、音色和语速，网页改动两秒内同步到本机"),
+    ("指令", "全部固定指令，按分组列出"),
 )
 
 _CJK_FONTS = ("Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC",
@@ -276,8 +277,8 @@ class Client:
         # 图标页签
         self.book = ttk.Notebook(self.root, takefocus=0)
         self.book.pack(fill="both", expand=True, padx=22, pady=(0, 6))
-        names = ("开始使用", "本机应用", "应用别名", "声纹", "朗读")
-        kinds = ("spark", "apps", "tag", "finger", "speaker")
+        names = ("开始使用", "本机应用", "应用别名", "声纹", "朗读", "指令")
+        kinds = ("spark", "apps", "tag", "finger", "speaker", "check")
         tab_frames = []
         for i, (name, kind) in enumerate(zip(names, kinds)):
             frame = tk.Frame(self.book, bg=p["bg"])
@@ -296,6 +297,7 @@ class Client:
         self._build_alias_tab(tab_frames[2])
         self._build_voice_tab(tab_frames[3])
         self._build_tts_tab(tab_frames[4])
+        self._build_commands_tab(tab_frames[5])
         self.book.bind("<<NotebookTabChanged>>", self._on_tab_change)
 
         # 底部状态栏
@@ -358,7 +360,7 @@ class Client:
         for sl in self._sliders:
             sl.redraw(self.pal)
         self._tab_icons.clear()
-        kinds = ("spark", "apps", "tag", "finger", "speaker")
+        kinds = ("spark", "apps", "tag", "finger", "speaker", "check")
         for i, kind in enumerate(kinds):
             self._tab_icons[i] = (
                 ui_kit.icon_photo(tk, kind, self.pal["muted"], 19),
@@ -936,6 +938,103 @@ class Client:
                  text="与网页「语音朗读」共用 data/tts.json：这边改完立即生效，网页改完 2 秒内跟上，不用重启待命。",
                  bg=p["bg"], fg=p["muted"], font=self.font_small, anchor="w", justify="left",
                  wraplength=820).pack(fill="x", padx=18, pady=(4, 0))
+
+    # ------------------------------------------------------------ 指令页
+
+    def _build_commands_tab(self, parent: Any) -> None:
+        """全部固定指令：按分组列出，每条一个「详情」就地展开。"""
+        p = self.pal
+        total = len(cmdhelp.rows())
+        bar = tk.Frame(parent, bg=p["bg"])
+        bar.pack(fill="x", padx=14, pady=(8, 2))
+        tk.Label(bar, text=f"共 {total} 条", bg=p["bg"], fg=p["muted"], font=self.font_small).pack(side="left")
+        self._button(bar, "全部收起", self._collapse_commands).pack(side="right")
+
+        inner = self._scroll_area(parent)
+
+        self._cmd_open: list[dict[str, Any]] = []
+        for g in cmdhelp.groups():
+            body = self._pack_card(inner, pad=16, pady=(4, 4))
+            head = tk.Frame(body, bg=p["card"])
+            head.pack(fill="x", pady=(0, 2))
+            tk.Label(head, text=g["name"], bg=p["card"], fg=p["fg"], font=self.font_h2).pack(side="left")
+            tk.Label(head, text=f'{len(g["items"])} 条', bg=p["card"], fg=p["dim"],
+                     font=self.font_small).pack(side="right")
+            for item in g["items"]:
+                self._cmd_row(body, item)
+
+    def _scroll_area(self, parent: Any) -> Any:
+        """一列可滚的内容区；没有真 tkinter（单测里的桩）时退化成普通 Frame。"""
+        p = self.pal
+        wrap = tk.Frame(parent, bg=p["bg"])
+        wrap.pack(fill="both", expand=True, pady=(0, 4))
+        plain = tk.Frame(wrap, bg=p["bg"])
+        cv = tk.Canvas(wrap, bg=p["bg"], highlightthickness=0, bd=0)
+        if not (hasattr(cv, "yview") and hasattr(cv, "create_window")):
+            plain.pack(fill="both", expand=True)
+            return plain
+        try:
+            vsb = ttk.Scrollbar(wrap, orient="vertical", command=cv.yview)
+            cv.configure(yscrollcommand=vsb.set)
+            vsb.pack(side="right", fill="y", padx=(6, 10))
+        except Exception:
+            pass
+        cv.pack(side="left", fill="both", expand=True)
+        inner = tk.Frame(cv, bg=p["bg"])
+        win = cv.create_window((0, 0), window=inner, anchor="nw")
+        inner.bind("<Configure>", lambda _e: cv.configure(scrollregion=cv.bbox("all")))
+        cv.bind("<Configure>", lambda e: cv.itemconfigure(win, width=e.width))
+
+        def _wheel(e):
+            cv.yview_scroll(-3 if getattr(e, "delta", 0) > 0 else 3, "units")
+
+        cv.bind("<Enter>", lambda _e: self.root.bind_all("<MouseWheel>", _wheel))
+        cv.bind("<Leave>", lambda _e: self.root.unbind_all("<MouseWheel>"))
+        return inner
+
+    def _cmd_row(self, parent: Any, item: dict[str, Any]) -> None:
+        p = self.pal
+        row = tk.Frame(parent, bg=p["card"])
+        row.pack(fill="x", pady=(1, 0))
+        tk.Label(row, text=item["label"], bg=p["card"], fg=p["fg"], font=self.font,
+                 width=12, anchor="w").pack(side="left")
+        btn = self._button(row, "详情", None)
+        btn.pack(side="right", padx=(8, 0))
+        tk.Label(row, text=item["desc"], bg=p["card"], fg=p["muted"], font=self.font_small,
+                 anchor="w", justify="left").pack(side="left", fill="x", expand=True)
+
+        detail = tk.Label(parent, text=self._cmd_detail_text(item), bg=p["card2"], fg=p["muted"],
+                          font=self.font_small, anchor="w", justify="left", wraplength=740,
+                          padx=12, pady=7)
+        state: dict[str, Any] = {"detail": detail, "shown": False, "btn": btn, "after": row}
+
+        def toggle():
+            if state["shown"]:
+                detail.pack_forget()
+            else:
+                detail.pack(fill="x", padx=(6, 2), pady=(3, 6), after=state["after"])
+            state["shown"] = not state["shown"]
+            btn.configure(text="收起" if state["shown"] else "详情")
+
+        btn.configure(command=toggle)
+        self._cmd_open.append(state)
+
+    @staticmethod
+    def _cmd_detail_text(item: dict[str, Any]) -> str:
+        zh = " / ".join(item["zh"]) or item["label"]
+        repeat = ("可以带次数：说「" + item["label"] + "三下」就连做三次") if item["repeatable"] else "一次一句"
+        lines = [f'怎么说：{zh}', f'执行什么：{item["desc"]}', f'连说：{repeat}']
+        if item["note"]:
+            lines.append(f'什么时候用：{item["note"]}')
+        return "\n".join(lines)
+
+    def _collapse_commands(self) -> None:
+        for st in getattr(self, "_cmd_open", []):
+            if st["shown"]:
+                st["detail"].pack_forget()
+                st["shown"] = False
+                st["btn"].configure(text="详情")
+        self._status("指令页已全部收起")
 
     def _refresh_tts(self) -> None:
         try:
