@@ -409,10 +409,10 @@ class TestClientWindow(unittest.TestCase):
         self.win._pump()
         self.assertIn("SAPI", self.win.status.cget("text"))
 
-    def test_tts_tab_has_five_tabs_in_total(self) -> None:
-        """页签数量别偷偷变：开始使用 / 本机应用 / 应用别名 / 声纹 / 朗读。"""
-        self.assertEqual(len(self.win.book.children), 5)
-        self.assertEqual(self.win.book.children[-1].tab_text.strip(), "朗读")
+    def test_tabs_are_six_and_commands_is_last(self) -> None:
+        """页签数量别偷偷变：开始使用 / 本机应用 / 应用别名 / 声纹 / 朗读 / 指令。"""
+        self.assertEqual(len(self.win.book.children), 6)
+        self.assertEqual(self.win.book.children[-1].tab_text.strip(), "指令")
 
 
     def test_setup_tab_reports_missing_models(self) -> None:
