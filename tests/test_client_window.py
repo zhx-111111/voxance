@@ -204,6 +204,7 @@ def _make_fake_tk():
     tk.StringVar = _StringVar
     tk.BooleanVar = _StringVar
     tk.DoubleVar = _NumberVar
+    tk.IntVar = _NumberVar
     return tk
 
 
@@ -253,6 +254,9 @@ class TestClientWindow(unittest.TestCase):
                                                encoding="utf-8")
         (data / "apps.json").write_text(json.dumps(
             {"_说明": "手动映射", "白板": ["C:\\Seewo\\EasiNote5.exe"]}, ensure_ascii=False),
+            encoding="utf-8")
+        (data / "tts.json").write_text(json.dumps(
+            {"enabled": False, "rate": 250, "voice": "Xiaoxiao"}, ensure_ascii=False),
             encoding="utf-8")
         (data / "voiceprint.json").write_text(json.dumps(
             {"enabled": True, "threshold": 0.66, "followup": 45,
@@ -344,6 +348,38 @@ class TestClientWindow(unittest.TestCase):
         self.win._q.put(("error", "模型没下下来"))
         self.win._pump()
         self.mb.showwarning.assert_called_once()
+
+
+    def test_tts_tab_shows_file_values(self) -> None:
+        """窗口上显示的数必须是文件里那份，不能是默认 200/Huihui。"""
+        self.assertIn("Xiaoxiao", self.win.tts_state.cget("text"))
+        self.assertIn("250", self.win.tts_state.cget("text"))
+        self.assertIn("关", self.win.tts_state.cget("text"))
+        self.assertEqual(self.win.t_voice.get(), "Xiaoxiao")
+        self.assertEqual(self.win.t_rate.get(), 250)
+        self.assertFalse(self.win.t_enabled.get())
+
+    def test_save_tts_writes_file_and_syncs(self) -> None:
+        self.win.t_enabled.set(True)
+        self.win.t_rate.set(9999)          # 超范围要夹回上限，不能原样写进去
+        self.win.t_voice.set(" Yaoyao ")
+        with mock.patch.object(self.win, "_sync_async") as sync:
+            self.win._save_tts()
+        saved = json.loads((self.data / "tts.json").read_text(encoding="utf-8"))
+        self.assertTrue(saved["enabled"])
+        self.assertEqual(saved["rate"], 320)
+        self.assertEqual(saved["voice"], "Yaoyao")
+        sync.assert_called_once()
+
+    def test_tts_preview_message_lands_in_status(self) -> None:
+        self.win._q.put(("tts", (False, "这台机器没有可用的语音引擎（Windows 上需要 SAPI）")))
+        self.win._pump()
+        self.assertIn("SAPI", self.win.status.cget("text"))
+
+    def test_tts_tab_has_five_tabs_in_total(self) -> None:
+        """页签数量别偷偷变：开始使用 / 本机应用 / 应用别名 / 声纹 / 朗读。"""
+        self.assertEqual(len(self.win.book.children), 5)
+        self.assertEqual(self.win.book.children[-1].tab_text.strip(), "朗读")
 
 
     def test_setup_tab_reports_missing_models(self) -> None:

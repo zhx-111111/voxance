@@ -120,7 +120,7 @@ class TestGate(Base):
 
 
 class TestPush(Base):
-    def test_sends_all_seven_keys(self):
+    def test_sends_all_keys(self):
         (self.dir / "macros.json").write_text(json.dumps({"a": {"steps": []}}), encoding="utf-8")
         (self.dir / "llm.json").write_text(json.dumps({"model": "deepseek-chat"}), encoding="utf-8")
         (self.dir / "hotwords.json").write_text(json.dumps({"板中班": "板中板"}, ensure_ascii=False),
@@ -128,14 +128,14 @@ class TestPush(Base):
         (self.dir / "voiceprint.json").write_text(json.dumps(
             {"enabled": True, "threshold": 0.66, "template": [0.1] * 192}), encoding="utf-8")
         fake = self.net([{"ok": True,
-                          "saved": ["macros", "marks", "apps", "aliases", "llm", "hotwords", "voiceprint"],
+                          "saved": ["macros", "marks", "apps", "aliases", "llm", "hotwords", "voiceprint", "tts"],
                           "updated_at": "2026-12-31T11:00:00Z"}])
         out = self.c.push()
         self.assertEqual(out["updated_at"], "2026-12-31T11:00:00Z")
         method, url, body, _headers = fake.calls[0]
         self.assertEqual(method, "POST")
         self.assertEqual(sorted(body["items"]),
-                         ["aliases", "apps", "hotwords", "llm", "macros", "marks", "voiceprint"])
+                         ["aliases", "apps", "hotwords", "llm", "macros", "marks", "tts", "voiceprint"])
         self.assertEqual(body["items"]["hotwords"], {"板中班": "板中板"})
         self.assertEqual(body["items"]["macros"], {"a": {"steps": []}})
         self.assertEqual(body["items"]["llm"], {"model": "deepseek-chat"})
