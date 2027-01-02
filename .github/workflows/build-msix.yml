@@ -38,7 +38,14 @@ jobs:
       - name: 装依赖
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt pyinstaller
+          python -m pip install -r requirements.txt -r requirements-dev.txt pyinstaller
+
+      - name: 出包前静态检查与全量单测
+        run: |
+          python -m compileall -q voxance tests scripts
+          python -m pyflakes voxance tests scripts
+          python -m mypy voxance
+          python -m unittest discover -s tests -v
 
       - name: 定位 makeappx（缺就用 NuGet 的 SDK BuildTools 兜底）
         run: |
@@ -86,6 +93,11 @@ jobs:
           } else {
             .\packaging\build-msix.ps1
           }
+
+      # PyInstaller 遇到语法错误只会跳过模块并「构建成功」，exe 起来就崩。
+      # 这里读 exe 里的 PYZ，逐模块比对源码清单，缺一个就让本次构建失败。
+      - name: 体检冻结产物（模块是否齐全）
+        run: python scripts/verify_bundle.py build/dist/voxance/voxance.exe
 
       - name: 上传 artifacts
         uses: actions/upload-artifact@v4
