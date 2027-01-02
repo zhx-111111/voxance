@@ -30,6 +30,8 @@ import (
 // llm 是网页「AI 模型」那一页的落点（base_url / model / api_key 等），
 // 本机拿它当 data/llm.json，环境变量优先。
 // hotwords 是网页「识别热词」那一页的落点，本机拿它当 data/hotwords.json。
+// tts 是网页「语音朗读」那一页的落点（开关、音色关键字、语速），本机当 data/tts.json 用，
+// 主循环按 mtime 热重载，改完 2 秒内生效。
 // voiceprint 是网页「声纹」那一页的落点（开关、阈值、续说秒数、注册时间）；
 // 声纹模板不上云，本机自己留，见 voxance/cloud.py 的 LOCAL_ONLY。
 var allowedKeys = map[string]bool{
@@ -40,6 +42,7 @@ var allowedKeys = map[string]bool{
 	"llm":        true,
 	"hotwords":   true,
 	"voiceprint": true,
+	"tts":       true,
 }
 
 type payload struct {
