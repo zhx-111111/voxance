@@ -99,7 +99,13 @@ class TestLaunchFallsBackToIndex(unittest.TestCase):
         self.assertEqual(started, ["剪映专业版"])
 
     def test_ambiguous_tells_user_candidates(self):
-        with mock.patch.object(index, "ensure", return_value=FAKE):
+        # 必须把「直接启动」也钉死成失败：Windows 上真去起「记事本」会成功，
+        # 于是永远走不到索引回退，还会留一个 notepad 进程拖住 CI。
+        with mock.patch.object(index, "ensure", return_value=FAKE), \
+             mock.patch.object(index, "start", return_value=("没启动", False)), \
+             mock.patch.object(apps, "_start_bare", return_value=False), \
+             mock.patch.object(apps, "_start_shell", return_value=False), \
+             mock.patch.object(apps, "_start_path", return_value=False):
             msg, ok = apps.launch("记事本", user={}, plat="Linux")
         self.assertIn("机器上装的有", msg)
         self.assertFalse(ok)
