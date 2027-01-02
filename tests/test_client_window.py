@@ -346,6 +346,36 @@ class TestClientWindow(unittest.TestCase):
         self.mb.showwarning.assert_called_once()
 
 
+    def test_setup_tab_reports_missing_models(self) -> None:
+        """新装的机器上模型还没下，这一步必须自己说出来，不能一片空白。"""
+        text = self.win.model_lbl.cget("text")
+        self.assertTrue("缺" in text or "已就绪" in text, text)
+
+    def test_startup_button_opens_system_settings(self) -> None:
+        with mock.patch.object(client.envcheck, "open_settings",
+                              return_value=(True, "ms-settings:startupapps")) as op:
+            self.win._open_startup()
+        op.assert_called_once_with("startup")
+        self.assertIn("已打开", self.win.startup_lbl.cget("text"))
+
+    def test_mic_button_failure_names_manual_path(self) -> None:
+        with mock.patch.object(client.envcheck, "open_settings",
+                              return_value=(False, "只能在 Windows 上跳到系统设置")):
+            self.win._open_mic()
+        self.assertIn("设置", self.win.mic_lbl.cget("text"))
+
+    def test_mic_probe_result_lands_in_label(self) -> None:
+        self.win._q.put(("mic", {"state": "blocked", "detail": "被 Windows 隐私设置挡住"}))
+        self.win._pump()
+        self.assertIn("隐私", self.win.mic_lbl.cget("text"))
+
+    def test_modelbusy_reenables_download_button(self) -> None:
+        self.win._downloading = True
+        self.win._q.put(("modelbusy", None))
+        self.win._pump()
+        self.assertFalse(self.win._downloading)
+
+
 class TestModuleSafety(unittest.TestCase):
     def test_client_module_imports_without_tk(self) -> None:
         """没有 tkinter 的机器上 import 不能炸（只是窗口起不来）。"""

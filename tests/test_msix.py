@@ -90,6 +90,13 @@ class TestManifest(unittest.TestCase):
         self.assertTrue(task.get("TaskId"))
         self.assertTrue(task.get("DisplayName"))
 
+    def test_execution_alias_declared(self) -> None:
+        """商店版没有控制台：装完要跑 prepare 下模型，所以必须有命令行别名。"""
+        root = ET.fromstring(self.text)
+        alias = root.find(".//uap5:ExecutionAlias", NS)
+        self.assertIsNotNone(alias, "清单里应该声明 appExecutionAlias")
+        self.assertEqual(alias.get("Alias"), "voxance.exe")
+
     def test_tile_text_lengths(self) -> None:
         root = ET.fromstring(self.text)
         for node in root.iter():
