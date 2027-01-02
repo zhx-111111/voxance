@@ -240,7 +240,7 @@ python scripts/enroll_speaker.py --clear  # 换人 / 换麦克风
 ## 客户端窗口（装在本机上的设置页）
 
 不想开网页也能改设置：`voxance --client`（源码运行 `python -m voxance --client`，装成 MSIX 后
-是 `voxance.exe --client`）。四个页签，改完**立刻生效，不用重启语音待命**：
+是 `voxance.exe --client`）。五个页签，改完**立刻生效，不用重启语音待命**：
 
 | 页签 | 能做什么 |
 | --- | --- |
@@ -248,6 +248,7 @@ python scripts/enroll_speaker.py --clear  # 换人 / 换麦克风
 | 本机应用 | 列出扫描到的实际路径（开始菜单 / 商店应用 / 卸载注册表），按名字或路径搜；选中一条点「设为应用别名」，以后说这个别名就能打开 |
 | 应用别名 | 增删改 `data/apps.json`（和网页管理站、云同步是同一份），同名会提示覆盖 |
 | 声纹 | 开关、判定阈值、免唤醒续说秒数；注册（录 3 句）/ 只测一句（不打分不改模板）/ 清除模板 |
+| 朗读 | 念不念、音色（下拉框是直接问本机 SAPI 要的列表）、语速 120~320；带「试听一句」。和网页「语音朗读」是同一份 `data/tts.json` |
 
 - 「开始使用」页会把三件事的真实状态读出来：模型缺哪几个、麦克风能不能开流（被隐私挡住时说「被 Windows 隐私设置挡住」并给按钮跳过去）、待命要不要手动开一次
 - 装成 MSIX 后声明了命令行别名 `voxance.exe`，所以 cmd / PowerShell 里直接敲 `voxance.exe --prepare` 就能下模型，不用去 `WindowsApps` 里摸路径
@@ -255,6 +256,7 @@ python scripts/enroll_speaker.py --clear  # 换人 / 换麦克风
 - **第一次开窗口会自动补一次**这个桌面图标（商店版装完桌面上是空的，用户第一反应是「装哪去了」）。
   只补一次，补过就在 `%LOCALAPPDATA%\voxance\desktop-shortcut.done` 记一笔，之后你再删它也不会自己长回来；
   不想要这套行为：`set VOXANCE_NO_SHORTCUT=1`
+- 朗读设置三处同一个落点：`data/tts.json`（窗口写）、网页「语音朗读」（云端同步下来）、环境变量 `VOXANCE_TTS` / `VOXANCE_TTS_VOICE` / `VOXANCE_VOICE_RATE`（设了就它最大）。待命进程每 2 秒对一次文件 mtime，改完 2 秒内生效；音色变了会让朗读引擎重建，语速/开关不用
 - 商店应用（计算器这类）存别名时会自动写成 `shell:AppsFolder\<AppID>`，不然 shell 认不出来
 - 别名改完待命进程按文件 mtime 自动重载；声纹的开关/阈值/续说每次都重读 —— 这就是「不用重启」的原因
 - 从开始菜单点 `voxance` 启动的是待命进程（没有窗口，属正常），要改设置点桌面那个快捷方式
