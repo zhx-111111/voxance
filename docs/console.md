@@ -4,12 +4,12 @@
 
 站内入口（需要 Tiana 登录）：<https://odnq0enxzm7d.tianacloud.site/web/odnq0enxzm7d/>
 
-页面上有八个标签页，全在同一页里切换，不再有单独页面：窗口里有哪些「快捷多步操作」（一句话连点）、光标上有什么标记、
-哪些口头说法对应哪个程序（应用别名）、哪些听错的字要纠正（听写别名）、「识别热词」、「声纹」、
+页面上有九个标签页，全在同一页里切换，不再有单独页面：窗口里有哪些「快捷多步操作」（一句话连点）、光标上有什么标记、
+哪些口头说法对应哪个程序（应用别名）、哪些听错的字要纠正（听写别名）、「识别热词」、「声纹」、「语音朗读」、
 「AI 模型」（接口地址 / 模型名 / API Key + 备用轮转）、「导入导出」。
 界面上的「宏」就是「快捷多步操作」，语音触发词不变。
 
-## 它管哪七份数据
+## 它管哪八份数据
 
 | 键 | 本机文件 | 内容 |
 | --- | --- | --- |
@@ -20,6 +20,7 @@
 | `llm` | `data/llm.json` | 大模型接口：`base_url` / `model` / `api_key` / `max_tokens` / `temperature` |
 | `hotwords` | `data/hotwords.json` | 识别热词：听错的整句 → 正确的整句（`{"板中班": "板中板"}`） |
 | `voiceprint` | `data/voiceprint.json` | 声纹：`enabled` / `threshold` / `followup` / `enrolled_at`；**模板 `template` 不出本机** |
+| `tts` | `data/tts.json` | 语音朗读：`enabled` / `voice`（音色关键字）/ `rate`（语速 120~320） |
 
 都是同一结构的 JSON，所以网页上编辑和本机文件完全对等，不做字段转换。
 声纹是唯一有本地专属字段的一项：`cloud.py` 里 `LOCAL_ONLY = {"voiceprint": ("template",)}`，
@@ -58,7 +59,7 @@ voxance（Windows）  --HTTP /state-->  Go 后端  -->  SQLite kv 表  <--浏览
 ```
 
 - 后端：`fn-FlMtjaajFfA3Xg4d2cmWSulR`，地址 `https://ep-4qjbr7x7szn9mr0tmt79wnpsbs.ep.tianacloud.com`
-- 两个接口：`GET /state` 读七份、`POST /state` 覆盖式写入（服务端打 `updated_at`）；后端 `allowedKeys` 白名单外的键会被静默丢弃
+- 两个接口：`GET /state` 读八份、`POST /state` 覆盖式写入（服务端打 `updated_at`）；后端 `allowedKeys` 白名单外的键会被静默丢弃
 - 鉴权两道：网关层 `Authorization: Bearer <Function Token>`（后端实例令牌），业务层 `X-Voxance-Token`（参数 `SYNC_TOKEN`，**同一个值也是网页的进入密码**）
 - 地址和两把令牌已写在仓库的 `assets/cloud.json`，装完即通；环境变量 `VOXANCE_SYNC_URL / VOXANCE_SYNC_GATE / VOXANCE_SYNC_TOKEN` 优先，`VOXANCE_SYNC_FILE` 可换文件
 - 网页端只留 `voxance-console/src/config.js` 的 `BACKEND / GATE`（网关令牌）；业务口令不写在页面里，
@@ -79,6 +80,15 @@ voxance（Windows）  --HTTP /state-->  Go 后端  -->  SQLite kv 表  <--浏览
 - 云端变了就把文件覆盖下来，下一句话生效，**不用重启 voxance**
 - 匹配按「归一化后完全相同」优先，其次去空格、去标点再比
 - 页面顶部两栏一填一加，下面一排是现有表；改完即写云端，不需要按保存
+
+## 「语音朗读」标签
+
+- 三个字段：念不念（开/关）、音色（关键字，如 `Huihui` / `Xiaoxiao`，留空=按语言默认）、语速（120~320，200 是中位）
+- 「关」只是不出声，提示条和干活照旧；课堂/办公室不方便外放时用它
+- 落点是 `data/tts.json`，本机 `app.py` 主循环每 2 秒对一次 mtime，**改完 2 秒内生效，不用重启**；
+  音色变了会让朗读线程重建引擎（SAPI 的 SpVoice 绑死音色），纯改语速/开关不重建
+- 环境变量 `VOXANCE_TTS` / `VOXANCE_TTS_VOICE` / `VOXANCE_VOICE_RATE` 显式设过就以它为准，页面改了不生效
+- 后台白名单里加 `tts` 才算数（`allowedKeys`），否则前端保存会被静默丢弃——这次一起改后端并重新发布
 
 ## 「声纹」标签
 
