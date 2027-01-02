@@ -280,11 +280,16 @@ def _start_bare(cand: str, plat: str) -> bool:
         return False
     try:
         if plat == "Windows":
+            # 三个流都给 DEVNULL：`start` 起来的 GUI 进程会继承管道句柄，
+            # 用 capture_output 时 reader 线程等不到 EOF，communicate 的 timeout 也救不回来
+            # （Windows CI 上实测卡死 5 分钟以上）。
             res = subprocess.run(["cmd", "/c", "start", "", cand],
-                                 capture_output=True, text=True, timeout=10)
+                                 stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL,
+                                 timeout=10)
             if res.returncode != 0:
-                log.warning("start %s 返回 %s：%s", cand, res.returncode,
-                            (res.stderr or res.stdout).strip()[:120])
+                log.warning("start %s 返回 %s", cand, res.returncode)
                 return False
             return True
         import shutil
@@ -305,7 +310,10 @@ def _start_shell(uri: str, plat: str) -> bool:
         log.info("%s 是 shell 目标，只能在 Windows 上开", uri)
         return False
     try:
-        subprocess.Popen(["explorer.exe", uri])
+        subprocess.Popen(["explorer.exe", uri],
+                         stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
         return True
     except Exception as e:
         log.warning("启动 %s 失败：%s", uri, e)
