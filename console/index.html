@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#0b1220">
+<meta name="description" content="希沃语音 Windows 客户端的多设备配置台">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<title>voxance 管理站</title>
+<link rel="icon" href="./icon.png">
+<script>
+  /* 首屏之前就把主题挂上，避免深浅切换时闪一下白 */
+  try {
+    var mode = localStorage.getItem('voxance.theme') || 'auto';
+    var dark = mode === 'dark' || (mode === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    if (dark) document.documentElement.classList.add('dark');
+  } catch (e) {}
+</script>
+</head>
+<body>
+<div id="app"></div>
+<script type="module" src="./src/main.tsx"></script>
+</body>
+</html>

@@ -220,7 +220,6 @@ def install_user(path: Path) -> dict[str, list[str]]:
 
 def user_table() -> dict[str, list[str]]:
     """别名表。客户端窗口或网页改过 apps.json（mtime 变了）就重载，不用重启待命进程。"""
-    global _USER, _USER_MTIME
     p = _USER_PATH
     if p is not None:
         try:

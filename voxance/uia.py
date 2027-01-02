@@ -71,8 +71,8 @@ def available() -> bool:
     if not IS_WINDOWS:
         return False
     try:
-        import uiautomation  # noqa: F401
-        return True
+        import importlib.util
+        return importlib.util.find_spec("uiautomation") is not None
     except Exception:
         return False
 

@@ -168,7 +168,7 @@ def _poly(cv: Any, x1: float, y1: float, x2: float, y2: float, r: float, **kw):
 
 
 def _text_width(text: str) -> int:
-    return sum(14.5 if ord(ch) > 127 else 8.4 for ch in text)
+    return round(sum(14.5 if ord(ch) > 127 else 8.4 for ch in text))
 
 
 class RoundedCard:

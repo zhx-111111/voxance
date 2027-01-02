@@ -23,11 +23,12 @@ BLOCK = 1600  # 0.1s
 
 # 模型常量与下载逻辑在 models.py（纯文件操作，不依赖音频设备）
 from .models import (  # noqa: E402  re-export，老的引用点照旧
-    ASR_URLS,
-    PARAFORMER_DIR,
-    SENSEVOICE_DIR,
+    ASR_URLS as ASR_URLS,
+    PARAFORMER_DIR as PARAFORMER_DIR,
+    SENSEVOICE_DIR as SENSEVOICE_DIR,
     ensure_sherpa_model,
 )
+__all__ = ["ASR_URLS", "PARAFORMER_DIR", "SENSEVOICE_DIR", "ensure_sherpa_model"]
 
 # ---------------------------------------------------------------- 录音
 

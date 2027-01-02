@@ -19,6 +19,8 @@ PACKAGING = PROJECT / "packaging"
 MANIFEST = PACKAGING / "AppxManifest.xml"
 ASSETS = PACKAGING / "msix" / "Assets"
 
+from scripts import verify_bundle
+
 NS = {
     "": "http://schemas.microsoft.com/appx/manifest/foundation/windows10",
     "uap": "http://schemas.microsoft.com/appx/manifest/uap/windows10",
@@ -53,6 +55,14 @@ def setUpModule() -> None:
         cwd=str(PROJECT),
         stdout=subprocess.DEVNULL,
     )
+
+
+class TestBundleModuleInventory(unittest.TestCase):
+    def test_recursive_client_tabs_are_required(self):
+        modules = verify_bundle.source_modules()
+        self.assertIn("voxance.client.core", modules)
+        self.assertIn("voxance.client.tabs.health", modules)
+        self.assertIn("voxance.device", modules)
 
 
 class TestManifest(unittest.TestCase):

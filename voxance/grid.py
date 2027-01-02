@@ -82,7 +82,6 @@ class GridOverlay:
     def _run(self) -> None:
         try:
             import tkinter as tk
-            from PIL import Image, ImageTk  # noqa: F401
         except Exception as e:  # pragma: no cover
             log.warning("网格不可用：%s", e)
             self._ready.set()

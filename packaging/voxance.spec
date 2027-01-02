@@ -18,8 +18,7 @@ from pathlib import Path
 ROOT = Path(SPECPATH).resolve()                 # packaging/
 PROJECT = ROOT.parent                           # 仓库根
 
-# 只读资源整体带进包：assets/cloud.json（云同步地址与令牌）、
-# assets/keywords.txt（唤醒词）、assets/apps.example.json（配置模板）
+# 只读资源整体带进包：无秘密的 assets/cloud.json 示例、唤醒词、配置模板。
 datas = [(str(PROJECT / "assets"), "assets")]
 
 # 这些包靠动态 import 或平台分支才被用到，静态分析抓不到，必须手写
@@ -46,6 +45,16 @@ hiddenimports = [
     "tkinter",
     "tkinter.ttk",
     "voxance.ui_kit",
+    "voxance.client.core",
+    "voxance.client.tabs.setup",
+    "voxance.client.tabs.apps",
+    "voxance.client.tabs.aliases",
+    "voxance.client.tabs.tts",
+    "voxance.client.tabs.commands",
+    "voxance.client.tabs.voice",
+    "voxance.client.tabs.health",
+    "cryptography.hazmat.primitives.serialization",
+    "cryptography.hazmat.primitives.asymmetric.rsa",
     "PIL.Image",
     "PIL.ImageDraw",
     "PIL.ImageTk",

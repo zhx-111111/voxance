@@ -149,28 +149,24 @@ class TestEnroll(Base):
 
 
 class TestCloudSplit(Base):
-    def test_template_never_uploaded(self):
+    def test_template_syncs_inside_device_namespace(self):
         voiceprint.save(template=[0.2] * 192, enabled=True, threshold=0.66,
-                     enrolled_at="2027-01-01 10:00:00")
-        items = {k: cloud._strip_local(k, cloud.Cloud("", "", Path(self.tmp.name))._read_local(k))
-                 for k in cloud.KEYS}
-        self.assertNotIn("template", items["voiceprint"])
+                        enrolled_at="2027-01-01 10:00:00")
+        c = cloud.Cloud("", "", Path(self.tmp.name))
+        items = {k: cloud.public_items({k: c._read_local(k)})[k] for k in cloud.KEYS}
+        self.assertEqual(len(items["voiceprint"]["template"]), 192)
         self.assertTrue(items["voiceprint"]["enabled"])
         self.assertEqual(items["voiceprint"]["threshold"], 0.66)
-        self.assertIn("enrolled_at", items["voiceprint"])   # 注册时间要能跨设备看见
+        self.assertIn("enrolled_at", items["voiceprint"])
 
-    def test_pull_keeps_own_template(self):
-        voiceprint.save(template=[0.2] * 192, enabled=False)
-        local = {"enabled": True, "threshold": 0.7, "enrolled_at": "2027-01-01 12:00:00"}
-        merged = cloud._merge_local("voiceprint", local, cloud.Cloud("", "", Path(self.tmp.name))
-                                    ._read_local("voiceprint"))
-        self.assertEqual(len(merged["template"]), 192)   # 本机模板没被远处的覆盖
-        self.assertTrue(merged["enabled"])
-        self.assertEqual(merged["threshold"], 0.7)
+    def test_pull_applies_whole_voiceprint_config(self):
+        c = cloud.Cloud("", "", Path(self.tmp.name))
+        remote = {"enabled": True, "threshold": 0.7, "template": [0.3] * 192}
+        c._write_local("voiceprint", remote)
+        self.assertEqual(c._read_local("voiceprint"), remote)
 
     def test_other_keys_untouched(self):
-        self.assertEqual(cloud._strip_local("macros", {"a": 1}), {"a": 1})
-        self.assertEqual(cloud._merge_local("macros", {"b": 2}, {"a": 1}), {"b": 2})
+        self.assertEqual(cloud.public_items({"macros": {"a": 1}})["macros"], {"a": 1})
 
     def test_voiceprint_in_keys(self):
         self.assertIn("voiceprint", cloud.KEYS)

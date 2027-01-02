@@ -18,6 +18,8 @@
 """
 from __future__ import annotations
 
+import logging
+from logging.handlers import RotatingFileHandler
 import os
 import sys
 from pathlib import Path
@@ -141,15 +143,55 @@ def redirect_output() -> Path | None:
         return None
     path = _mkdir(log_dir()) / "voxance.log"
     try:
-        f = open(path, "a", encoding="utf-8", buffering=1)
+        stream = _RotatingTextStream(path)
     except OSError:
         return None
     if sys.stdout is None:
-        sys.stdout = f
+        sys.stdout = stream  # type: ignore[assignment]
     if sys.stderr is None:
-        sys.stderr = f
+        sys.stderr = stream  # type: ignore[assignment]
     return path
 
+
+
+class _RotatingTextStream:
+    """把 print 的文本交给 RotatingFileHandler：2 MiB × 5 份，不无限增长。"""
+
+    def __init__(self, path: Path, max_bytes: int = 2 * 1024 * 1024, backups: int = 5) -> None:
+        self.handler = RotatingFileHandler(path, maxBytes=max_bytes, backupCount=backups, encoding="utf-8")
+        self.handler.setFormatter(logging.Formatter("%(message)s"))
+        self._pending = ""
+        self.encoding = "utf-8"
+
+    def write(self, text: str) -> int:
+        self._pending += str(text)
+        if "\n" in self._pending:
+            self.flush()
+        return len(text)
+
+    def flush(self) -> None:
+        lines = self._pending.splitlines(keepends=True)
+        self._pending = ""
+        for line in lines:
+            if line.endswith(("\n", "\r")):
+                self._emit(line.rstrip("\r\n"))
+            else:
+                self._pending += line
+        self.handler.flush()
+
+    def _emit(self, message: str) -> None:
+        record = logging.LogRecord("voxance.stdout", logging.INFO, "", 0, message, (), None)
+        self.handler.emit(record)
+
+    def close(self) -> None:
+        self.flush()
+        if self._pending:
+            self._emit(self._pending)
+            self._pending = ""
+        self.handler.close()
+
+    def writable(self) -> bool:
+        return True
 
 def describe() -> dict[str, str]:
     """排障用：启动时打一行，出问题一眼看出用的是哪套目录。"""

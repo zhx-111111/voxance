@@ -17,7 +17,7 @@ import time
 
 import numpy as np
 
-from . import apps, cloud, fileindex, macros, ttssettings, tools
+from . import apps, cloud, crash, fileindex, macros, ttssettings, tools
 from .audio import Recorder, Transcriber, log_audio_devices, resolve_input_device
 from .config import Config
 from .dictation import AliasTable, is_stop, postprocess
@@ -107,6 +107,29 @@ class VoxanceApp:
         if result.startswith("拉了"):
             self._reload_local()
 
+    def _cloud_loop(self) -> None:
+        """同步、接收加密 Key、处理网页明确发起的单步试跑；失败只记日志。"""
+        self._startup_sync()
+        while self._running:
+            try:
+                changed = self.cloud.pull()
+                if changed:
+                    self._reload_local()
+                    log.info("网页配置已同步到本机：%s", "、".join(changed))
+                for item in self.cloud.poll_macro_runs():
+                    try:
+                        _msg, ok = self._run_macro(str(item.get("name") or ""), only_step=int(item.get("step_index", -1)))
+                        self.cloud.ack_macro_run(int(item["id"]), ok)
+                    except Exception as e:
+                        log.warning("网页单步试跑失败：%s", e)
+                        self.cloud.ack_macro_run(int(item["id"]), False)
+            except Exception as e:
+                log.info("云端后台轮询：%s", e)
+            for _ in range(25):
+                if not self._running:
+                    return
+                time.sleep(0.2)
+
     def _reload_local(self) -> None:
         self.marks.load()
         self.macros.load()
@@ -135,7 +158,7 @@ class VoxanceApp:
         log.info("模型：%s", self.cfg.model)
         threading.Thread(target=self.transcriber.warmup, daemon=True).start()
         if self.cloud.enabled:
-            threading.Thread(target=self._startup_sync, daemon=True).start()
+            threading.Thread(target=self._cloud_loop, daemon=True).start()
 
         if self.wake:
             self.wake.start()
@@ -305,7 +328,7 @@ class VoxanceApp:
     def _handle_text(self, text: str) -> None:
         # 录完在等名字：这一句整句当宏名，不再走路由
         if self._naming == "await":
-            name = (text or "").strip().rstrip("。．.，，“)
+            name = (text or "").strip().rstrip("。．.，,、；;：:！!？?”’\"")
             self._naming = ""
             steps, self._pending_steps = self._pending_steps, []
             if not name:
@@ -457,7 +480,7 @@ class VoxanceApp:
             self.hud.error()
             self._say(msg)
 
-    def _run_macro(self, name: str) -> tuple[str, bool]:
+    def _run_macro(self, name: str, only_step: int | None = None) -> tuple[str, bool]:
         """回放快捷多步操作：格子先关遮罩再点，步骤间距取本条设置或配置默认。"""
         macro = self.macros.get(name)
         if not macro:
@@ -475,10 +498,16 @@ class VoxanceApp:
 
         # 每条可以有自己的间隔，没写就用配置默认值
         pause = macros.clean_pause(macro.get("pause"), self.cfg.macro_pause)
-        done = macros.replay(macro["steps"], do_cell, do_mark, do_move, pause=pause)
-        total = len(macro["steps"])
+        steps = macro["steps"]
+        if only_step is not None:
+            if only_step < 0 or only_step >= len(steps):
+                return f"{name} 没有第 {only_step + 1} 步。", False
+            steps = [steps[only_step]]
+        done = macros.replay(steps, do_cell, do_mark, do_move, pause=pause)
+        total = len(steps)
         if done == total:
-            return f"{name}，{total} 步都做完了。", True
+            label = f"第 {only_step + 1} 步" if only_step is not None else f"{total} 步"
+            return f"{name}，{label}都做完了。", True
         return f"{name} 做到第 {done} 步就断了，后面的看日志。", False
 
     def _do_file_find(self, query: str) -> None:
@@ -626,6 +655,7 @@ def main() -> int:
         object.__setattr__(cfg, "wake_enabled", False)
 
     app = VoxanceApp(cfg)
+    crash.install(lambda: app.cloud)
     if args.say:
         app.handle_text(args.say)
         time.sleep(2.0)

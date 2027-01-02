@@ -1,144 +1,175 @@
-"""云端同步：让网页管理站和这台 Windows 上的 voxance 用同一份配置。
+"""云端同步：短期会话票、多设备隔离、乐观并发与 API Key 密文投递。
 
-云端是 Tiana 上的一个 Go 后端（function：voxance 配置同步），
-它自己不存东西，读写的是云数据库里那张 kv 表，七行对应本机的七个文件：
-macros.json / marks.json / apps.json / aliases.json / llm.json / hotwords.json / voiceprint.json / tts.json。
-
-hotwords.json 是「识别热词」那一页的落点（听错 -> 正确的替换表），
-本机按 mtime 热更新（见 hotwords.py），网页保存后下一句话就生效。
-
-tts.json 是「语音朗读」那一页的落点（开关、音色关键字、语速），
-本机主循环按 mtime 热重载，改完 2 秒内生效，不用重启待命。
-
-voiceprint.json 是「声纹」那一页的落点。注意它里面有两类东西：
-开关和阈值（enabled / threshold / enrolled_at）可以跨设备同步，
-而声纹模板（template）不行——同一个人在内置麦克风和 USB 麦上算出来的向量不一样，
-拿别的机器的模板来比对只会误拒，所以模板只留在本机，见下面的 LOCAL_ONLY。
-
-llm.json 是「AI 模型」那一页的落点（接口地址、模型名、API Key 等），
-本机读它时环境变量优先（见 config.py），网页改完之后，本机下一次说话就会用上新的模型配置。
-
-同步策略刻意做得笨一点，好在出问题时能看懂：
-
-  · 启动时先 GET 一次；云端的 updated_at 比本机记的 new 才覆盖本地文件
-  · 本地一改（存快捷多步操作、加标记、改热词）就整包 POST 上去，云端打新的 updated_at
-  · 冲突按「最后一次写赢」，不合并；data/sync.json 只记上次对齐的云时间
-
-没有配 VOXANCE_SYNC_URL / VOXANCE_SYNC_GATE / VOXANCE_SYNC_TOKEN 时全程静默跳过，
-所以没上云的人装上去也照常用。
+VOXANCE_SYNC_URL / VOXANCE_SYNC_GATE / VOXANCE_SYNC_TOKEN 只从环境变量读取。
+长期密码仅用于换会话票，不随 /state 请求发送，也不写进任何 JSON。
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import time
 from pathlib import Path
 from typing import Any
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+
+from . import device as device_mod
 
 log = logging.getLogger("voxance.cloud")
 
 KEYS = ("macros", "marks", "apps", "aliases", "llm", "hotwords", "voiceprint", "tts")
-
-# 这些文件名和 KEYS 一一对应，顺序别改
 FILES = {
-    "macros": "macros.json",
-    "marks": "marks.json",
-    "apps": "apps.json",
-    "aliases": "aliases.json",
-    "llm": "llm.json",
-    "hotwords": "hotwords.json",
-    "voiceprint": "voiceprint.json",
-    "tts": "tts.json",
+    "macros": "macros.json", "marks": "marks.json", "apps": "apps.json",
+    "aliases": "aliases.json", "llm": "llm.json", "hotwords": "hotwords.json",
+    "voiceprint": "voiceprint.json", "tts": "tts.json",
 }
 
-# 只留在本机的字段：声纹模板绑的是「这台机器 + 这支麦克风 + 这个人」，
-# 传上去再拉到别的机器上就是错的，所以云端永远不含它。
-LOCAL_ONLY = {"voiceprint": ("template",)}
+
+class SyncConflict(RuntimeError):
+    """云端在我们读取之后被另一端改过；调用方必须让用户决定，不能静默覆盖。"""
+
+    def __init__(self, current: str, items: dict[str, Any] | None = None) -> None:
+        super().__init__("这台设备的云端配置刚被另一端改过")
+        self.current = current
+        self.items = items or {}
 
 
-def _strip_local(key: str, value: Any) -> Any:
-    """推之前把本地专属字段摘掉。"""
-    if key not in LOCAL_ONLY or not isinstance(value, dict):
-        return value
-    return {k: v for k, v in value.items() if k not in LOCAL_ONLY[key]}
-
-
-def _merge_local(key: str, remote: Any, local: dict[str, Any]) -> Any:
-    """拉下来的公共字段 + 本地原有的专属字段，两边各留一半。"""
-    if key not in LOCAL_ONLY or not isinstance(remote, dict):
-        return remote
-    out = dict(remote)
-    for field in LOCAL_ONLY[key]:
-        if field in local:
-            out.setdefault(field, local[field])
+def public_items(items: dict[str, Any]) -> dict[str, Any]:
+    """确保旧版本遗留的 api_key 明文不会再次被推上云；新格式只保存变量名与掩码。"""
+    out = dict(items)
+    llm = out.get("llm")
+    if isinstance(llm, dict):
+        copied = dict(llm)
+        copied.pop("api_key", None)
+        providers = copied.get("providers")
+        if isinstance(providers, list):
+            clean = []
+            for p in providers:
+                if isinstance(p, dict):
+                    q = {k: v for k, v in p.items() if k != "api_key"}
+                    clean.append(q)
+            copied["providers"] = clean
+        out["llm"] = copied
     return out
 
 
 class Cloud:
-    """一个很薄的 HTTP 客户端。token 走请求头，不拼在 URL 上。"""
-
-    def __init__(self, url: str, token: str, data_dir: Path, gate: str = "",
-                 timeout: float = 10.0) -> None:
+    def __init__(self, url: str, token: str, data_dir: Path, gate: str = "", timeout: float = 10.0) -> None:
         self.url = (url or "").rstrip("/")
         self.token = token or ""
-        # 网关准入用的是后端实例令牌，和业务令牌不是一回事，两个都要
         self.gate = gate or ""
         self.data_dir = Path(data_dir)
         self.timeout = timeout
         self.state_file = self.data_dir / "sync.json"
+        self._session = ""
+        self._device: device_mod.Device | None = None
 
     @property
     def enabled(self) -> bool:
         return bool(self.url and self.token)
 
-    # ---------------- 底层 ----------------
+    @property
+    def device(self) -> device_mod.Device:
+        if self._device is None:
+            self._device = device_mod.ensure_device(self.data_dir)
+        return self._device
 
-    def _call(self, method: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _url(self, path: str) -> str:
+        base = self.url[:-6] if self.url.endswith("/state") else self.url
+        return base.rstrip("/") + path
+
+    def _raw(self, method: str, path: str, payload: dict[str, Any] | None = None,
+             session: bool = True) -> dict[str, Any]:
         if not self.enabled:
-            raise RuntimeError("没配同步地址或令牌")
-        path = "/state" if self.url.endswith("state") else self.url + "/state"
+            raise RuntimeError("没配同步地址或同步密码环境变量")
         body = None
-        headers = {"X-Voxance-Token": self.token}
+        headers = {"X-Voxance-Client": "windows"}
         if self.gate:
             headers["Authorization"] = "Bearer " + self.gate
+        if session:
+            if not self._session:
+                self.login()
+            headers["X-Voxance-Session"] = self._session
         if payload is not None:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             headers["Content-Type"] = "application/json"
-        req = Request(path, data=body, headers=headers, method=method)
-        with urlopen(req, timeout=self.timeout) as resp:  # noqa: S310 固定 https 端点
-            text = resp.read().decode("utf-8", "replace")
+        req = Request(self._url(path), data=body, headers=headers, method=method)
+        try:
+            with urlopen(req, timeout=self.timeout) as resp:  # noqa: S310 固定 https 端点
+                text = resp.read().decode("utf-8", "replace")
+        except HTTPError as e:
+            text = e.read().decode("utf-8", "replace")
+            try:
+                data = json.loads(text or "{}")
+            except json.JSONDecodeError:
+                data = {"error": f"HTTP {e.code}"}
+            if e.code == 409:
+                raise SyncConflict(str(data.get("current_updated_at") or ""), data.get("items") or {}) from None
+            if e.code == 401:
+                self._session = ""
+            raise RuntimeError(str(data.get("error") or f"云端返回 HTTP {e.code}")) from None
         data = json.loads(text or "{}")
         if data.get("ok") is False:
             raise RuntimeError(data.get("error") or "云端返回失败")
         return data
 
-    def fetch(self) -> dict[str, Any]:
-        return self._call("GET")
+    def login(self) -> None:
+        self._login_with_password()
 
-    def send(self, items: dict[str, Any]) -> dict[str, Any]:
-        return self._call("POST", {"items": items})
-
-    # ---------------- 本地文件 ----------------
-
-    def _read_local(self, key: str) -> dict[str, Any]:
-        path = self.data_dir / FILES[key]
+    def _login_with_password(self) -> None:
+        d = self.device
+        body = json.dumps({"client": "windows", "device_id": d.id, "device_name": d.name, "public_key": d.public_key}, ensure_ascii=False).encode()
+        headers = {"X-Voxance-Client": "windows", "X-Voxance-Token": self.token, "Content-Type": "application/json"}
+        if self.gate:
+            headers["Authorization"] = "Bearer " + self.gate
+        req = Request(self._url("/session"), data=body, headers=headers, method="POST")
         try:
-            if path.exists():
-                data = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    return data
+            with urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
+                data = json.loads(resp.read().decode("utf-8", "replace"))
+        except HTTPError as e:
+            try:
+                detail = json.loads(e.read().decode("utf-8", "replace")).get("error")
+            except Exception:
+                detail = f"HTTP {e.code}"
+            raise RuntimeError(str(detail or "登录失败")) from None
+        self._session = str(data.get("session") or "")
+        if not self._session:
+            raise RuntimeError("后端没有返回会话票")
+
+    def _call(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        if not self._session:
+            self._login_with_password()
+        try:
+            return self._raw(method, path, payload)
+        except RuntimeError:
+            # 会话过期只自动续一次；密码错误仍会在 _login_with_password 明确抛出。
+            if self._session:
+                raise
+            self._login_with_password()
+            return self._raw(method, path, payload)
+
+    def fetch(self) -> dict[str, Any]:
+        return self._call("GET", "/state")
+
+    def send(self, items: dict[str, Any], base_updated_at: str | None = None) -> dict[str, Any]:
+        if base_updated_at is None:
+            base_updated_at = str(self._state().get("remote_updated_at") or "")
+        return self._call("POST", "/state", {"items": public_items(items), "base_updated_at": base_updated_at})
+
+    def _read_local(self, key: str) -> Any:
+        path = self.data_dir / FILES[key]
+        if not path.exists():
+            return None
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
         except Exception as e:
-            log.warning("读 %s 失败：%s", path.name, e)
-        return {}
+            raise RuntimeError(f"本机 {path.name} 读不出来，已停止同步以免覆盖云端：{e}") from e
 
     def _write_local(self, key: str, value: Any) -> None:
         path = self.data_dir / FILES[key]
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(value, ensure_ascii=False, indent=1), encoding="utf-8")
-        except Exception as e:
-            log.warning("写 %s 失败：%s", path.name, e)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(public_items({key: value})[key], ensure_ascii=False, indent=1), encoding="utf-8")
 
     def _state(self) -> dict[str, Any]:
         try:
@@ -154,46 +185,97 @@ class Cloud:
         state = self._state()
         state.update(kw)
         state["last_sync"] = time.strftime("%Y-%m-%d %H:%M:%S")
-        try:
-            self.data_dir.mkdir(parents=True, exist_ok=True)
-            self.state_file.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
-        except Exception as e:
-            log.warning("写 sync.json 失败：%s", e)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.state_file.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
 
-    # ---------------- 两个方向 ----------------
+    @staticmethod
+    def _digest(value: Any) -> str:
+        raw = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     def pull(self, force: bool = False) -> list[str]:
-        """把云端更晚的版本拉下来，返回真正被覆盖的文件键。
-
-        force=True 时不看时间，一律覆盖（命令行 --force 用）。
-        """
         if not self.enabled:
             return []
         data = self.fetch()
-        items = data.get("items") or {}
+        items = public_items(data.get("items") or {})
         remote_at = str(data.get("updated_at") or "")
-        last = str(self._state().get("remote_updated_at") or "")
-        if not force and remote_at and last and remote_at <= last:
+        state = self._state()
+        last = str(state.get("remote_updated_at") or "")
+        if not force and remote_at == last:
+            self.receive_keys()
             return []
-        changed = []
+        raw_local = state.get("local_hashes")
+        raw_remote = state.get("remote_hashes")
+        old_local: dict[str, str] = dict(raw_local) if isinstance(raw_local, dict) else {}
+        old_remote: dict[str, str] = dict(raw_remote) if isinstance(raw_remote, dict) else {}
+        new_remote = {key: self._digest(value) for key, value in items.items()
+                      if key in KEYS and isinstance(value, (dict, list))}
+        current_local: dict[str, str] = {}
         for key in KEYS:
-            if key in items and isinstance(items[key], (dict, list)):
-                self._write_local(key, _merge_local(key, items[key], self._read_local(key)))
-                changed.append(key)
-        self._save_state(remote_updated_at=remote_at)
-        return changed
+            path = self.data_dir / FILES[key]
+            if path.exists():
+                current_local[key] = self._digest(public_items({key: self._read_local(key)})[key])
 
-    def push(self) -> dict[str, Any]:
-        """整包上传本地七份文件（声纹模板除外，它不出这台机器）。"""
+        # 远端删除也按版本处理；同一项在本地又改过则必须让用户选择，不能静默丢一边。
+        for key in KEYS:
+            remote_changed = force or new_remote.get(key) != old_remote.get(key)
+            tracked = key in old_local
+            dirty = tracked and current_local.get(key) != old_local.get(key)
+            if not old_remote and not old_local and key in current_local and key in new_remote:
+                dirty = current_local.get(key) != new_remote.get(key)
+            if not force and remote_changed and dirty:
+                raise SyncConflict(remote_at, items)
+            if key in new_remote and (remote_changed or force):
+                self._write_local(key, items[key])
+                old_local[key] = new_remote[key]
+            elif key not in new_remote and remote_changed and (tracked or force):
+                (self.data_dir / FILES[key]).unlink(missing_ok=True)
+                old_local.pop(key, None)
+
+        self._save_state(remote_updated_at=remote_at, remote_hashes=new_remote, local_hashes=old_local)
+        self.receive_keys()
+        return [key for key in KEYS if (force or new_remote.get(key) != old_remote.get(key))
+                and (key in new_remote or key in old_remote)]
+
+    def push(self, force: bool = False) -> dict[str, Any]:
         if not self.enabled:
             return {"ok": False, "error": "没配置"}
-        items = {key: _strip_local(key, self._read_local(key)) for key in KEYS}
-        data = self.send(items)
-        self._save_state(remote_updated_at=str(data.get("updated_at") or ""))
+        base = None
+        if force:
+            base = str(self.fetch().get("updated_at") or "")
+        items = {key: self._read_local(key) for key in KEYS}
+        items = public_items(items)
+        data = self.send(items, base_updated_at=base)
+        hashes = {key: self._digest(value) for key, value in items.items()
+                  if isinstance(value, (dict, list))}
+        self._save_state(remote_updated_at=str(data.get("updated_at") or ""),
+                         remote_hashes=hashes, local_hashes=hashes)
+        self.receive_keys()
         return data
 
+    def receive_keys(self) -> int:
+        """网页加密下发的 Key：写入环境变量成功后，服务端才删除密文。"""
+        data = self._call("GET", "/key-deliveries")
+        deliveries = data.get("deliveries") or []
+        ack = device_mod.receive_key_deliveries(self.data_dir, deliveries)
+        if ack:
+            self._call("POST", "/key-deliveries/ack", {"ids": ack})
+            # 只回传掩码和环境变量名，让网页知道哪台设备已配置；绝不回传 Key 本体。
+            metadata = self.send({"llm": self._read_local("llm")})
+            self._save_state(remote_updated_at=str(metadata.get("updated_at") or ""))
+        return len(ack)
+
+    def report_crash(self, version: str, message: str, stack: str) -> None:
+        self._call("POST", "/crash", {"version": version, "message": message[:2000], "stack": stack[:60000]})
+
+    def poll_macro_runs(self) -> list[dict[str, Any]]:
+        body = self._call("GET", "/macro-run")
+        return [x for x in body.get("items", []) if isinstance(x, dict)]
+
+    def ack_macro_run(self, request_id: int, ok: bool) -> None:
+        self._call("POST", "/macro-run/ack", {"id": int(request_id), "status": "done" if ok else "failed"})
+
     def sync(self, force: bool = False) -> str:
-        """启动时用：云端更新就拉，否则把本地推上去对齐一次。"""
         if not self.enabled:
             return "未启用"
         try:
@@ -202,6 +284,9 @@ class Cloud:
                 return "拉了 " + "、".join(changed)
             self.push()
             return "已对齐"
-        except Exception as e:  # 网络不通不该拖慢启动
+        except SyncConflict as e:
+            log.warning("同步冲突：%s", e)
+            return "同步冲突：另一端刚改过，请在客户端体检页选择保留哪一边"
+        except Exception as e:
             log.warning("同步失败：%s", e)
             return "同步失败：" + str(e)

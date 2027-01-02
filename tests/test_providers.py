@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from voxance.config import Config, LLMProfile, llm_profiles
@@ -47,12 +48,13 @@ class _FakeClient:
 class TestParse(unittest.TestCase):
     def test_new_format(self):
         lf = {"providers": [
-            {"name": "智谱", "base_url": "https://a/v4", "model": "glm-4.6v-flash", "api_key": "k1"},
-            {"name": "Agnes", "base_url": "https://b/v1", "model": "agnes-2.5-flash", "api_key": "k2",
+            {"name": "智谱", "base_url": "https://a/v4", "model": "glm-4.6v-flash", "api_key_env": "K1"},
+            {"name": "Agnes", "base_url": "https://b/v1", "model": "agnes-2.5-flash", "api_key_env": "K2",
              "vision": False},
-            {"name": "空", "model": "", "api_key": ""},
+            {"name": "空", "model": "", "api_key": "sk-legacy"},
         ]}
-        profs = llm_profiles(lf)
+        with mock.patch.dict(os.environ, {"K1": "k1", "K2": "k2", "OPENAI_API_KEY": "", "VOXANCE_API_KEY": "", "VOXANCE_MODEL": ""}, clear=True):
+            profs = llm_profiles(lf)
         self.assertEqual([p.model for p in profs], ["glm-4.6v-flash", "agnes-2.5-flash"])
         self.assertEqual([p.name for p in profs], ["智谱", "Agnes"])
         self.assertFalse(profs[1].vision)
@@ -63,12 +65,13 @@ class TestParse(unittest.TestCase):
         self.assertEqual(profs[0].model, "deepseek-chat")
 
     def test_duplicate_same_base_and_model_dropped(self):
-        same = {"base_url": "https://x/v1", "model": "m", "api_key": "k"}
-        self.assertEqual(len(llm_profiles({"providers": [same, dict(same)]})), 1)
+        same = {"base_url": "https://x/v1", "model": "m", "api_key_env": "K"}
+        with mock.patch.dict(os.environ, {"K": "k"}):
+            self.assertEqual(len(llm_profiles({"providers": [same, dict(same)]})), 1)
 
     def test_bad_numbers_fall_back(self):
         profs = llm_profiles({"providers": [
-            {"base_url": "https://x/v1", "model": "m", "api_key": "k",
+            {"base_url": "https://x/v1", "model": "m", "api_key": "legacy",
              "max_tokens": "很多", "temperature": "唔"}]})
         self.assertEqual((profs[0].max_tokens, profs[0].temperature), (1024, 0.2))
 
@@ -81,7 +84,7 @@ class TestRotation(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
         os.environ.pop("VOXANCE_DATA_DIR", None)
-        for k in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "VOXANCE_MODEL"):
+        for k in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "VOXANCE_MODEL", "K1", "K2", "M1"):
             os.environ.pop(k, None)
 
     def _llm(self, *profs):
@@ -142,7 +145,7 @@ class TestConfigView(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         os.environ["VOXANCE_DATA_DIR"] = self.tmp.name
-        for k in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "VOXANCE_MODEL"):
+        for k in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "VOXANCE_MODEL", "K1", "K2", "M1"):
             os.environ.pop(k, None)
 
     def tearDown(self):
@@ -151,16 +154,18 @@ class TestConfigView(unittest.TestCase):
 
     def test_first_provider_wins(self):
         Path(self.tmp.name, "llm.json").write_text(json.dumps({"providers": [
-            {"base_url": "https://a/v1", "model": "m1", "api_key": "k1"},
-            {"base_url": "https://b/v1", "model": "m2", "api_key": "k2"},
+            {"base_url": "https://a/v1", "model": "m1", "api_key_env": "K1"},
+            {"base_url": "https://b/v1", "model": "m2", "api_key_env": "K2"},
         ]}), encoding="utf-8")
+        os.environ.update({"K1": "k1", "K2": "k2"})
         cfg = Config.from_env()
         self.assertEqual((cfg.model, cfg.api_key), ("m1", "k1"))
         self.assertEqual(len(cfg.usable_providers), 2)
 
     def test_env_key_goes_first(self):
         Path(self.tmp.name, "llm.json").write_text(json.dumps({"providers": [
-            {"base_url": "https://a/v1", "model": "m1", "api_key": "k1"}]}), encoding="utf-8")
+            {"base_url": "https://a/v1", "model": "m1", "api_key_env": "M1"}]}), encoding="utf-8")
+        os.environ["M1"] = "k1"
         os.environ["OPENAI_API_KEY"] = "sk-env"
         os.environ["VOXANCE_MODEL"] = "gpt-4o-mini"
         cfg = Config.from_env()

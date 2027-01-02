@@ -39,7 +39,35 @@ BLOCK = 1600  # 0.1s
 BUNDLED = Path(__file__).resolve().parent.parent / "assets" / "keywords.txt"
 
 # 模型常量与下载逻辑在 models.py（纯文件操作，不依赖音频设备）
-from .models import KWS_DIR, KWS_URLS, ensure_kws_model  # noqa: E402  re-export
+from .models import KWS_DIR, KWS_URLS, ensure_kws_model
+__all__ = ["KWS_DIR", "KWS_URLS", "ensure_kws_model", "WakeListener"]  # noqa: E402  re-export
+
+def _read_lines(path: Path) -> list[str]:
+    """读 keywords.txt 一类文本：去首尾空白，跳过空行和 # 注释。"""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except Exception:
+        return []
+    out: list[str] = []
+    for ln in text.splitlines():
+        ln = ln.strip()
+        if ln and not ln.startswith("#"):
+            out.append(ln)
+    return out
+
+
+def _tag_of(line: str) -> str:
+    """取关键词行最后一个 @ 之后的 tag；没有 @ 就把整行当 tag。"""
+    return line.rsplit("@", 1)[-1].strip() if "@" in line else line.strip()
+
+
+def _norm_tag(tag: str) -> str:
+    """归一化 tag：去掉空白、连字符、下划线和常见标点，统一小写。
+
+    seewo seewo / seewo-seewo / seewo_seewo / seewoseewo 归一化后是同一个 tag。
+    """
+    return re.sub(r"[\s\-_·.,，、]+", "", (tag or "").strip().lower())
+
 
 class WakeListener:
     """监听唤醒词；命中时回调 on_wake()。"""
@@ -115,7 +143,6 @@ class WakeListener:
         return lines, {_norm_tag(_tag_of(ln)) for ln in lines if _tag_of(ln)}
 
     def _ensure_keywords(self) -> bool:
-        path = self.keywords_path()
         lines, have = self._existing()
         missing = [t for t in self.tags if t not in have]
         if not missing:

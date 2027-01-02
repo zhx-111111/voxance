@@ -1,6 +1,7 @@
-"""配置：环境变量 / 根目录 .env / assets/cloud.json / data/llm.json。
+"""配置：环境变量与 data/llm.json。
 
-优先级：环境变量 > .env > 网页里存的 JSON。
+同步密码、网关令牌和 API Key 只从环境变量读取；网页保存变量名与掩码。
+优先级：环境变量 > 网页里存的非敏感 JSON。
 设计原则：任何一项缺失都不要直接崩，尽量降级运行——
 没有 API Key 时本地命令层照常工作，只是不能走大模型。
 """
@@ -68,24 +69,6 @@ def _float(name: str, default: float) -> float:
         return default
 
 
-def cloud_file() -> dict:
-    """assets/cloud.json：仓库里预置的云同步地址与令牌，环境变量优先于它。
-
-    放在仓库里是为了「装上就能用」——新机器不用手写 .env。
-    想换成自己的后端就改这个文件，或者用 VOXANCE_SYNC_* 覆盖。
-    """
-    default = str(paths.resource_dir() / "assets" / "cloud.json")
-    path = Path(_str("VOXANCE_SYNC_FILE", default)).expanduser()
-    try:
-        if path.exists():
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
-    except Exception:
-        pass
-    return {}
-
-
 def _pick(value, cast, default):
     """网页里存的可能是有脏值的 JSON，转不动就用默认值，别让启动挂掉。"""
     try:
@@ -122,6 +105,9 @@ class LLMProfile:
     model: str
     api_key: str
     name: str = ""
+    id: str = ""
+    api_key_env: str = ""
+    key_hint: str = ""
     max_tokens: int = 1024
     temperature: float = 0.2
     vision: bool = True          # 能不能读图；不能就按纯文本发，别把截图丢过去白花 token
@@ -149,14 +135,22 @@ def _profile_of(item: dict, fallback_name: str = "") -> LLMProfile | None:
         return None
     model = str(item.get("model") or "").strip()
     base = str(item.get("base_url") or "").strip() or DEFAULT_BASE_URL
-    key = str(item.get("api_key") or "").strip()
-    if not model and not key:
+    from . import device
+
+    pid = str(item.get("id") or "").strip() or ("channel_" + re.sub(r"\D", "", fallback_name) or "1")
+    env_name = str(item.get("api_key_env") or "").strip() or device.provider_env_name(pid)
+    # 绝不读取旧 JSON 里的 api_key 明文；真实 Key 只从本机环境变量解析。
+    key = os.environ.get(env_name, "").strip()
+    if not model:
         return None
     return LLMProfile(
         base_url=base,
         model=model or DEFAULT_MODEL,
         api_key=key,
         name=str(item.get("name") or "").strip() or fallback_name,
+        id=pid,
+        api_key_env=env_name,
+        key_hint=str(item.get("key_hint") or "")[:16],
         max_tokens=_pick(item.get("max_tokens"), int, 1024),
         temperature=_pick(item.get("temperature"), float, 0.2),
         vision=_truthy(item.get("vision"), True),
@@ -266,7 +260,6 @@ class Config:
         load_dotenv()
         data_dir = paths.ensure_data_dir()
         lang = _str("VOXANCE_LANGUAGE", "zh").lower()
-        cf = cloud_file()
         lf = llm_file(data_dir)
         # 朗读设置：环境变量优先，没配就用 data/tts.json（窗口和网页改的都是它）
         ts = ttssettings.settings(ttssettings.file_path(), lang=lang)
@@ -323,9 +316,9 @@ class Config:
             aliases_file=data_dir / "aliases.json",
             macros_file=data_dir / "macros.json",
             macro_pause=_pause("VOXANCE_MACRO_PAUSE"),
-            sync_url=_str("VOXANCE_SYNC_URL", "") or str(cf.get("url") or ""),
-            sync_gate=_str("VOXANCE_SYNC_GATE", "") or str(cf.get("gate") or ""),
-            sync_token=_str("VOXANCE_SYNC_TOKEN", "") or str(cf.get("token") or ""),
+            sync_url=_str("VOXANCE_SYNC_URL"),
+            sync_gate=_str("VOXANCE_SYNC_GATE"),
+            sync_token=_str("VOXANCE_SYNC_TOKEN"),
             hud_enabled=_bool("VOXANCE_HUD", True),
             startup_say=_bool("VOXANCE_START_SAY", False),
             apps_file=data_dir / "apps.json",

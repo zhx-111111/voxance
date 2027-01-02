@@ -306,10 +306,10 @@ class TestClientWindow(unittest.TestCase):
         self.mb = mock.MagicMock(name="messagebox")
         self.mb.askyesno.return_value = True
         self._patches = [
-            mock.patch.object(client, "tk", _make_fake_tk()),
-            mock.patch.object(client, "ttk", _make_fake_ttk()),
-            mock.patch.object(client, "messagebox", self.mb),
-            mock.patch.object(client, "TK_OK", True),
+            mock.patch.object(client.runtime, "tk", _make_fake_tk()),
+            mock.patch.object(client.runtime, "ttk", _make_fake_ttk()),
+            mock.patch.object(client.runtime, "messagebox", self.mb),
+            mock.patch.object(client.runtime, "TK_OK", True),
         ]
         for p in self._patches:
             p.start()
@@ -409,10 +409,10 @@ class TestClientWindow(unittest.TestCase):
         self.win._pump()
         self.assertIn("SAPI", self.win.status.cget("text"))
 
-    def test_tabs_are_six_and_commands_is_last(self) -> None:
-        """页签数量别偷偷变：开始使用 / 本机应用 / 应用别名 / 声纹 / 朗读 / 指令。"""
-        self.assertEqual(len(self.win.book.children), 6)
-        self.assertEqual(self.win.book.children[-1].tab_text.strip(), "指令")
+    def test_tabs_are_seven_and_health_is_last(self) -> None:
+        """固定七页：开始使用 / 本机应用 / 应用别名 / 声纹 / 朗读 / 指令 / 体检。"""
+        self.assertEqual(len(self.win.book.children), 7)
+        self.assertEqual(self.win.book.children[-1].tab_text.strip(), "体检")
 
 
     def test_setup_tab_reports_missing_models(self) -> None:
