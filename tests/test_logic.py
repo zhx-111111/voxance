@@ -41,6 +41,24 @@ class TestCommands(unittest.TestCase):
         self.assertIsNotNone(hit)
         self.assertEqual(hit[1], 1)
 
+    def test_triple_click_aliases(self):
+        for phrase in ("三击", "点三下", "点三次", "连点三下"):
+            hit = commands.match(phrase)
+            self.assertIsNotNone(hit, phrase)
+            self.assertEqual(hit[0].value, "triple_click:")
+
+    def test_long_press_default_and_seconds(self):
+        hit = commands.match("长按")
+        self.assertEqual((hit[0].value, hit[1]), ("long_press:", 1))
+        self.assertEqual(commands.match("按住不放")[0].value, "long_press:")
+        # 「长按两秒」里的数字是时长，不是重复次数
+        self.assertEqual(commands.match("长按两秒")[1], 2)
+        self.assertEqual(commands.match("长按3秒")[1], 3)
+
+    def test_hover_is_not_a_fixed_command(self):
+        # 悬停要靠「移到某个图标」这类带坐标的说法，交给大模型走 move_to，不占固定词
+        self.assertIsNone(commands.match("悬停"))
+
     def test_unknown(self):
         self.assertIsNone(commands.match("帮我把这个窗口弄好看一点"))
 
