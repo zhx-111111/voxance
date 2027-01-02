@@ -37,7 +37,9 @@ class TestDefaults(_Base):
 
     def test_english_default_when_lang_en(self):
         self.assertEqual(wakesettings.settings(self.path, lang="en")["phrases"],
-                         list(wakesettings.DEFAULT_PHRASES_EN))
+                         list(wakesettings.DEFAULT_PHRASES_ZH))
+        # 英文界面也保留「希沃希沃」：出厂的唤醒词不随界面语言变
+        self.assertIn("希沃希沃", wakesettings.settings(self.path, lang="en")["phrases"])
 
     def test_broken_json_falls_back(self):
         self.path.write_text("{这不是 JSON", encoding="utf-8")
