@@ -26,8 +26,9 @@ from typing import Any
 log = logging.getLogger("voxance.wakesettings")
 
 FILE = "wake.json"
+# 出厂默认永远是这两条，不随界面语言变：只说「希沃希沃」或「seewoseewo」都能唤醒
 DEFAULT_PHRASES_ZH = ("希沃希沃", "seewoseewo")
-DEFAULT_PHRASES_EN = ("seewoseewo",)
+DEFAULT_PHRASES_EN = DEFAULT_PHRASES_ZH
 MAX_PHRASES = 6
 MAX_PHRASE_LEN = 20
 MIN_THRESHOLD = 0.10
