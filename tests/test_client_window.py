@@ -133,8 +133,11 @@ class _Tree(_W):
     def selection(self):
         return self.sel
 
-    def item(self, iid, key=None):
+    def item(self, iid, key=None, **kw):
         return self._rows.get(iid)
+
+    def tag_configure(self, *a, **k):
+        pass
 
     def yview(self, *a):
         return 0.0
@@ -143,9 +146,39 @@ class _Tree(_W):
         return 0.0
 
 
+class _Canvas(_W):
+    def create_window(self, *a, **k):
+        return 1
+
+    def create_polygon(self, *a, **k):
+        return 1
+
+    def create_oval(self, *a, **k):
+        return 1
+
+    def create_rectangle(self, *a, **k):
+        return 1
+
+    def create_text(self, *a, **k):
+        return 1
+
+    def itemconfigure(self, *a, **k):
+        pass
+
+    def tag_lower(self, *a, **k):
+        pass
+
+    def addtag_withtag(self, *a, **k):
+        pass
+
+    def delete(self, *a, **k):
+        pass
+
+
 class _Notebook(_W):
-    def add(self, child, text=""):
+    def add(self, child, text="", **kw):
         child.tab_text = text
+        self.children.append(child)
 
     def select(self, which):
         self.kw["selected"] = which
@@ -201,6 +234,7 @@ def _make_fake_tk():
     tk.Scale = _W
     tk.Spinbox = _W
     tk.Toplevel = _W
+    tk.Canvas = _Canvas
     tk.StringVar = _StringVar
     tk.BooleanVar = _StringVar
     tk.DoubleVar = _NumberVar

@@ -45,6 +45,10 @@ hiddenimports = [
     # HUD 与网格是 tkinter 画的，冻结后必须显式声明，否则商店版没有提示条
     "tkinter",
     "tkinter.ttk",
+    "voxance.ui_kit",
+    "PIL.Image",
+    "PIL.ImageDraw",
+    "PIL.ImageTk",
 ]
 
 # 明确排除：测试、绘图、notebook 系，能省几十 MB 且都会让启动更慢

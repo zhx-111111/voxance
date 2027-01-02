@@ -3,6 +3,14 @@ name: build-msix
 # 在 GitHub 自己的 Windows 机器上出 MSIX，手机浏览器就能点。
 # 产物同时挂到 Release，手机上可以直接下 .msix 原文件，再传 Partner Center。
 on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-msix.yml"
+      - "requirements.txt"
+      - "packaging/**"
+      - "voxance/**"
+      - "assets/**"
   workflow_dispatch:
     inputs:
       version:

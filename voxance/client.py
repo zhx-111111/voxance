@@ -16,6 +16,7 @@ tts.json 的 mtime。网页改完也是同一条路。
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import platform
@@ -23,10 +24,11 @@ import queue
 import subprocess
 import sys
 import threading
+import webbrowser
 from pathlib import Path
 from typing import Any
 
-from . import apps, clientlogic as L, config, envcheck, index, paths as P, ttssettings, voiceprint
+from . import apps, clientlogic as L, config, envcheck, index, paths as P, ttssettings, ui_kit, voiceprint
 
 try:  # 没有 tkinter 的机器（少数 Linux 服务器）也要能 import 这个模块
     import tkinter as tk
@@ -41,16 +43,25 @@ except Exception:  # pragma: no cover
 
 log = logging.getLogger("voxance.client")
 
-TITLE = "希沃语音 客户端"
-BG = "#0a0f17"
-CARD = "#131b27"
-LINE = "#22304a"
-FG = "#e6f0ff"
-MUTED = "#8ea4c0"
-ACCENT = "#39d0ff"
-OK = "#63e6a4"
-WARN = "#ffd166"
-ERR = "#ff6b6b"
+TITLE = "希沃语音 · voxance"
+BG = "#0b1220"
+CARD = "#141f33"
+LINE = "#283958"
+FG = "#edf3ff"
+MUTED = "#97a8c7"
+ACCENT = "#5b96ff"
+OK = "#4ade80"
+WARN = "#fbbf24"
+ERR = "#fb7185"
+
+WEB_URL = "https://tiana-odnq0enxzm7d.pages.dev/"
+TAB_META = (
+    ("开始使用", "装好就能用：模型、开机待命和麦克风权限都在这一页直接办"),
+    ("本机应用", "扫描到的程序都能一键存成别名，之后说「打开某某」就能启动"),
+    ("应用别名", "口头说法与启动程序的对应表，和网页管理站、云同步共用同一份"),
+    ("声纹", "只认你的声音：开关、相似度阈值、免唤醒续说与本机声纹模板"),
+    ("朗读", "把助手的回话念出来：开关、音色和语速，网页改动两秒内同步到本机"),
+)
 
 _CJK_FONTS = ("Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC",
               "Noto Sans CJK SC", "Source Han Sans SC", "WenQuanYi Zen Hei", "SimHei")
@@ -90,9 +101,21 @@ class Client:
         self._mic_checked = False
         self.cloud = self._make_cloud()
 
+        self.theme = self._load_theme()
+        self.pal = ui_kit.PALETTES[self.theme]
+        self._cards: list = []
+        self._buttons: list = []
+        self._switches: list = []
+        self._sliders: list = []
+        self._tab_icons: dict[int, tuple] = {}
+        self._brand_imgs: dict[int, Any] = {}
+        self._photo_keep: list[Any] = []
+
         self.font = _pick_font(root, 10)
         self.font_small = _pick_font(root, 9)
-        self.font_big = _pick_font(root, 13, bold=True)
+        self.font_big = _pick_font(root, 16, bold=True)
+        self.font_h1 = _pick_font(root, 21, bold=True)
+        self.font_h2 = _pick_font(root, 11, bold=True)
 
         self._style()
         self._build()
@@ -114,161 +137,368 @@ class Client:
             return None
 
     def _style(self) -> None:
+        p = self.pal
         style = ttk.Style(self.root)
         try:
             style.theme_use("clam")
         except Exception:
             pass
-        style.configure("Treeview", background=CARD, fieldbackground=CARD, foreground=FG,
-                        rowheight=26, borderwidth=0, font=self.font)
-        style.configure("Treeview.Heading", background="#1b2433", foreground=MUTED,
-                        relief="flat", font=self.font_small)
-        style.map("Treeview", background=[("selected", "#1f3a56")],
-                  foreground=[("selected", "#ffffff")])
-        style.configure("TNotebook", background=BG, borderwidth=0)
-        style.configure("TNotebook.Tab", background=CARD, foreground=MUTED,
-                        padding=(16, 8), font=self.font)
-        style.map("TNotebook.Tab", background=[("selected", "#1b2433")],
-                  foreground=[("selected", ACCENT)])
+        style.configure("Treeview", background=p["card"], fieldbackground=p["card"], foreground=p["fg"],
+                        rowheight=34, borderwidth=0, relief="flat", font=self.font)
+        style.configure("Treeview.Heading", background=p["head_bg"], foreground=p["muted"],
+                        relief="flat", borderwidth=0, padding=(10, 9), font=self.font_small)
+        style.map("Treeview", background=[("selected", p["sel"])],
+                  foreground=[("selected", p["fg"])])
+        try:
+            style.layout("TNotebook", [("TNotebook.client", {"sticky": "nswe"})])
+        except Exception:
+            pass
+        style.configure("TNotebook", background=p["bg"], borderwidth=0, tabmargins=(0, 0, 0, 4),
+                        bordercolor=p["bg"], lightcolor=p["bg"], darkcolor=p["bg"], focuscolor=p["bg"])
+        style.configure("TNotebook.Tab", background=p["bg"], foreground=p["muted"],
+                        padding=(18, 10), borderwidth=1, font=self.font,
+                        bordercolor=p["bg"], lightcolor=p["bg"], darkcolor=p["bg"], focuscolor=p["bg"])
+        style.map("TNotebook.Tab", background=[("selected", p["card"]), ("active", p["card2"])],
+                  foreground=[("selected", p["accent"]), ("active", p["fg"])],
+                  bordercolor=[("selected", p["line"]), ("active", p["bg"])],
+                  lightcolor=[("selected", p["card"]), ("active", p["card2"])],
+                  darkcolor=[("selected", p["card"]), ("active", p["card2"])])
+        style.configure("TCombobox", fieldbackground=p["card2"], background=p["card2"],
+                        foreground=p["fg"], arrowcolor=p["accent"], bordercolor=p["line"],
+                        lightcolor=p["line"], darkcolor=p["line"], highlightthickness=0, padding=5)
+        style.map("TCombobox", bordercolor=[("readonly", p["line"])],
+                  lightcolor=[("readonly", p["line"])], darkcolor=[("readonly", p["line"])])
+        style.map("TCombobox", fieldbackground=[("readonly", p["card2"])],
+                  selectbackground=[("readonly", p["card2"])],
+                  selectforeground=[("readonly", p["fg"])])
+        style.configure("Vertical.TScrollbar", background=p["card2"], troughcolor=p["card"],
+                        bordercolor=p["card"], arrowcolor=p["muted"])
+
+    def _load_theme(self) -> str:
+        try:
+            data = json.loads((self.data_dir / "client-ui.json").read_text(encoding="utf-8"))
+            if data.get("theme") == "light":
+                return "light"
+        except Exception:
+            pass
+        return "dark"
+
+    def _save_theme(self) -> None:
+        try:
+            self.data_dir.mkdir(parents=True, exist_ok=True)
+            (self.data_dir / "client-ui.json").write_text(
+                json.dumps({"theme": self.theme}), encoding="utf-8")
+        except Exception:
+            pass
+
+    def _load_brand(self, size: int):
+        img = ui_kit.brand_photo(tk, P.resource_dir() / "assets" / "store" / "icon-1024.png", size)
+        if img is not None:
+            self._brand_imgs[size] = img
+        return img
+
+    def _card(self, parent: Any, pad: int = 18, pady: int = 10, bg_key: str = "card"):
+        holder = tk.Frame(parent, bg=self.pal["bg"])
+        c = ui_kit.RoundedCard(tk, holder, self.pal, bg_key=bg_key, pad=pad)
+        c.pack(fill="both", expand=True)
+        self._cards.append(c)
+        holder._vox_card = c  # type: ignore[attr-defined]
+        return c.body, holder
+
+    def _pack_card(self, parent: Any, pad: int = 18, pady: tuple[int, int] = (6, 6), bg_key: str = "card"):
+        body, holder = self._card(parent, pad=pad, bg_key=bg_key)
+        holder.pack(fill="x", padx=14, pady=pady)
+        return body
+
+    def _button(self, parent: Any, text: str, command, primary: bool = False, danger: bool = False):
+        b = ui_kit.PillButton(tk, parent, text, command, self.pal, primary=primary,
+                              font=self.font, danger=danger)
+        self._buttons.append(b)
+        return b
+
+    def _entry(self, parent: Any, variable: Any, width: int = 30, font=None):
+        shell = tk.Frame(parent, bg=self.pal["line"], padx=1, pady=1)
+        e = tk.Entry(shell, textvariable=variable, bg=self.pal["card2"], fg=self.pal["fg"],
+                     relief="flat", insertbackground=self.pal["accent"], font=font or self.font,
+                     width=width, highlightthickness=0)
+        e.pack(fill="x", expand=True, ipady=7, padx=0)
+        shell._entry = e  # type: ignore[attr-defined]
+        return shell, e
 
     def _build(self) -> None:
+        p = self.pal
         self.root.title(TITLE)
-        self.root.configure(bg=BG)
-        self.root.geometry("1020x680")
-        self.root.minsize(880, 580)
+        self.root.configure(bg=p["bg"])
+        self.root.geometry("1120x760")
+        self.root.minsize(940, 620)
+        imgs = [im for im in (self._load_brand(32), self._load_brand(96)) if im is not None]
+        if imgs:
+            try:
+                self.root.iconphoto(True, *imgs)
+            except Exception:
+                pass
 
-        head = tk.Frame(self.root, bg=BG)
-        head.pack(fill="x", padx=16, pady=(14, 6))
-
-        left = tk.Frame(head, bg=BG)
+        # 顶栏：蓝色透明 Voice 卡片 + 品牌 + 操作按钮
+        head = tk.Frame(self.root, bg=p["bg"])
+        head.pack(fill="x", padx=26, pady=(14, 6))
+        logo = self._load_brand(56)
+        if logo is not None:
+            tk.Label(head, image=logo, bg=p["bg"]).pack(side="left", padx=(0, 12))
+        left = tk.Frame(head, bg=p["bg"])
         left.pack(side="left", fill="x", expand=True)
-        tk.Label(left, text="希沃语音", bg=BG, fg=ACCENT, font=self.font_big).pack(anchor="w")
-        tk.Label(left, text=f"数据目录 {self.data_dir}", bg=BG, fg=MUTED,
+        brand_row = tk.Frame(left, bg=p["bg"])
+        brand_row.pack(anchor="w")
+        tk.Label(brand_row, text="希沃语音", bg=p["bg"], fg=p["fg"], font=self.font_h1).pack(side="left")
+        tk.Label(brand_row, text="  PRO ", bg=p["accent_soft"], fg=p["accent"], font=self.font_small).pack(side="left", padx=(10, 0), ipady=2)
+        tk.Label(left, text=f"voxance 控制台  ·  {self.data_dir}", bg=p["bg"], fg=p["muted"],
                  font=self.font_small).pack(anchor="w", pady=(2, 0))
 
-        right = tk.Frame(head, bg=BG)
+        right = tk.Frame(head, bg=p["bg"])
         right.pack(side="right")
-        self._button(right, "重新扫描本机程序", self._scan_async).pack(side="left", padx=(0, 8))
-        self._button(right, "桌面快捷方式", self._make_shortcut).pack(side="left")
+        theme_label = "切到浅色" if self.theme == "dark" else "切到深色"
+        self.theme_btn = self._button(right, theme_label, self._toggle_theme)
+        self.theme_btn.pack(side="left", padx=(0, 8))
+        self._button(right, "网页管理站", self._open_web).pack(side="left", padx=(0, 8))
+        self._button(right, "桌面快捷方式", self._make_shortcut).pack(side="left", padx=(0, 8))
+        self._button(right, "重新扫描本机程序", self._scan_async, primary=True).pack(side="left")
 
-        self.book = ttk.Notebook(self.root)
-        self.book.pack(fill="both", expand=True, padx=16, pady=6)
+        # 页标题与一句说明
+        intro = tk.Frame(self.root, bg=p["bg"])
+        intro.pack(fill="x", padx=28, pady=(2, 6))
+        self.page_eyebrow = tk.Label(intro, text="VOXANCE  ·  DESKTOP STUDIO", bg=p["bg"], fg=p["accent"],
+                                     font=self.font_small)
+        self.page_eyebrow.pack(anchor="w")
+        self.page_title = tk.Label(intro, text="开始使用", bg=p["bg"], fg=p["fg"], font=self.font_h1)
+        self.page_title.pack(anchor="w", pady=(3, 0))
+        self.page_sub = tk.Label(intro, text=TAB_META[0][1], bg=p["bg"], fg=p["muted"], font=self.font)
+        self.page_sub.pack(anchor="w", pady=(2, 0))
 
-        tab0 = tk.Frame(self.book, bg=BG)
-        tab1 = tk.Frame(self.book, bg=BG)
-        tab2 = tk.Frame(self.book, bg=BG)
-        tab3 = tk.Frame(self.book, bg=BG)
-        tab4 = tk.Frame(self.book, bg=BG)
-        self.book.add(tab0, text="  开始使用  ")
-        self.book.add(tab1, text="  本机应用  ")
-        self.book.add(tab2, text="  应用别名  ")
-        self.book.add(tab3, text="  声纹  ")
-        self.book.add(tab4, text="  朗读  ")
+        # 图标页签
+        self.book = ttk.Notebook(self.root, takefocus=0)
+        self.book.pack(fill="both", expand=True, padx=22, pady=(0, 6))
+        names = ("开始使用", "本机应用", "应用别名", "声纹", "朗读")
+        kinds = ("spark", "apps", "tag", "finger", "speaker")
+        tab_frames = []
+        for i, (name, kind) in enumerate(zip(names, kinds)):
+            frame = tk.Frame(self.book, bg=p["bg"])
+            tab_frames.append(frame)
+            icon = ui_kit.icon_photo(tk, kind, p["accent"] if i == 0 else p["muted"], 19)
+            off = ui_kit.icon_photo(tk, kind, p["muted"], 19)
+            on = ui_kit.icon_photo(tk, kind, p["accent"], 19)
+            self._tab_icons[i] = (off, on)
+            if icon is not None:
+                self._photo_keep.append(icon)
+            kw = {"image": icon, "compound": "left"} if icon is not None else {}
+            self.book.add(frame, text=f"  {name}  ", **kw)
 
-        self._build_setup_tab(tab0)
-        self._build_apps_tab(tab1)
-        self._build_alias_tab(tab2)
-        self._build_voice_tab(tab3)
-        self._build_tts_tab(tab4)
+        self._build_setup_tab(tab_frames[0])
+        self._build_apps_tab(tab_frames[1])
+        self._build_alias_tab(tab_frames[2])
+        self._build_voice_tab(tab_frames[3])
+        self._build_tts_tab(tab_frames[4])
+        self.book.bind("<<NotebookTabChanged>>", self._on_tab_change)
 
-        bar = tk.Frame(self.root, bg=CARD)
+        # 底部状态栏
+        top_line = tk.Frame(self.root, bg=p["line"], height=1)
+        top_line.pack(fill="x", side="bottom")
+        bar = tk.Frame(self.root, bg=p["card"])
         bar.pack(fill="x", side="bottom")
-        self.status = tk.Label(bar, text="就绪", bg=CARD, fg=MUTED, font=self.font_small,
-                               anchor="w")
-        self.status.pack(side="left", padx=12, pady=6)
-        self.sync_lbl = tk.Label(bar, text="", bg=CARD, fg=MUTED, font=self.font_small,
-                                 anchor="e")
-        self.sync_lbl.pack(side="right", padx=12, pady=6)
+        self.status_dot = tk.Label(bar, text="●", bg=p["card"], fg=p["ok"], font=self.font)
+        self.status_dot.pack(side="left", padx=(20, 6), pady=9)
+        self.status = tk.Label(bar, text="就绪", bg=p["card"], fg=p["fg"], font=self.font_small, anchor="w")
+        self.status.pack(side="left", padx=(0, 12), pady=9)
+        self.sync_lbl = tk.Label(bar, text="", bg=p["card"], fg=p["muted"], font=self.font_small, anchor="e")
+        self.sync_lbl.pack(side="right", padx=20, pady=9)
 
-    def _button(self, parent: Any, text: str, command, primary: bool = False):
-        return tk.Button(parent, text=text, command=command,
-                         bg=ACCENT if primary else CARD,
-                         fg="#04121c" if primary else FG,
-                         activebackground=LINE, activeforeground=FG,
-                         relief="flat", bd=0, padx=14, pady=6, cursor="hand2",
-                         font=self.font)
+    def _on_tab_change(self, _e=None):
+        try:
+            idx = int(self.book.index("current"))
+        except Exception:
+            return
+        if 0 <= idx < len(TAB_META):
+            title, sub = TAB_META[idx]
+            self.page_title.configure(text=title)
+            self.page_sub.configure(text=sub)
+            for i, pair in self._tab_icons.items():
+                on = pair[1] if i == idx else pair[0]
+                if on is None:
+                    continue
+                try:
+                    self.book.tab(self.book.tabs()[i], image=on)
+                except Exception:
+                    pass
+
+    def _open_web(self):
+        try:
+            webbrowser.open(WEB_URL)
+            self._status("已在默认浏览器打开网页管理站")
+        except Exception as e:
+            self._status(f"打不开浏览器：{e}")
+
+    def _toggle_theme(self):
+        self.theme = "light" if self.theme == "dark" else "dark"
+        self.pal = ui_kit.PALETTES[self.theme]
+        self._save_theme()
+        self.theme_btn.configure(text="切到浅色" if self.theme == "dark" else "切到深色")
+        self._style()
+        self._recolor(self.root, self.pal)
+        for tr in (getattr(self, "tree", None), getattr(self, "alias_tree", None)):
+            if tr is not None:
+                try:
+                    tr.tag_configure("odd", background=self.pal["card"])
+                    tr.tag_configure("even", background=self.pal["bg_alt"])
+                except Exception:
+                    pass
+        for c in self._cards:
+            c.redraw(self.pal)
+        for b in self._buttons:
+            b.redraw(self.pal)
+        for sw in self._switches:
+            sw.redraw(self.pal)
+        for sl in self._sliders:
+            sl.redraw(self.pal)
+        self._tab_icons.clear()
+        kinds = ("spark", "apps", "tag", "finger", "speaker")
+        for i, kind in enumerate(kinds):
+            self._tab_icons[i] = (
+                ui_kit.icon_photo(tk, kind, self.pal["muted"], 19),
+                ui_kit.icon_photo(tk, kind, self.pal["accent"], 19),
+            )
+        self._on_tab_change()
+        self._status(f"已切换到{'浅色' if self.theme == 'light' else '深色'}主题（已记住）")
+
+    def _recolor(self, w: Any, p: dict[str, str]):
+        old = ui_kit.PALETTES["dark" if self.theme == "light" else "light"]
+        mapping = {old[k]: p[k] for k in old}
+        mapping.update({old.get("card", ""): p["card"], old.get("bg", ""): p["bg"]})
+        for key in ("bg", "fg", "highlightbackground", "selectcolor", "troughcolor"):
+            try:
+                val = w.cget(key)
+            except Exception:
+                continue
+            if val in mapping:
+                try:
+                    w.configure(**{key: mapping[val]})
+                except Exception:
+                    pass
+        for opt in ("bg", "activebackground"):
+            try:
+                val = w.cget(opt)
+            except Exception:
+                continue
+            if val in mapping:
+                try:
+                    w.configure(**{opt: mapping[val]})
+                except Exception:
+                    pass
+        try:
+            children = w.winfo_children()
+        except Exception:
+            return
+        for ch in children:
+            self._recolor(ch, p)
 
     # ------------------------------------------------------------ 开始使用页
 
     def _build_setup_tab(self, parent: Any) -> None:
-        """装完必做的三步。模型和麦克风是「能不能用」，待命是「下次开机还用不用管」。"""
-        intro = tk.Frame(parent, bg=CARD)
-        intro.pack(fill="x", padx=12, pady=(12, 6))
-        tk.Label(intro, text="装完先用这三步", bg=CARD, fg=ACCENT, font=self.font_big,
-                 anchor="w").pack(fill="x", padx=16, pady=(14, 2))
-        tk.Label(intro,
-                 text="模型不在安装包里（识别约 230MB）、开机待命默认关闭、麦克风受系统隐私设置管。"
-                      "这三件事都能在这里直接办，不用记命令行。",
-                 bg=CARD, fg=MUTED, font=self.font_small, anchor="w",
-                 justify="left").pack(fill="x", padx=16, pady=(0, 12))
+        """装完必做的三步：卡片化 + 图标徽章 + 状态胶囊。"""
+        hero_c = ui_kit.RoundedCard(tk, parent, self.pal, bg_key="card", pad=14)
+        hero_c.pack(fill="x", padx=14, pady=(4, 4))
+        self._cards.append(hero_c)
+        hero = hero_c.body
+        brand = self._load_brand(52)
+        if brand is not None:
+            tk.Label(hero, image=brand, bg=self.pal["card"]).pack(side="left", padx=(2, 18))
+        htext = tk.Frame(hero, bg=self.pal["card"])
+        htext.pack(side="left", fill="x", expand=True)
+        tk.Label(htext, text="三步让希沃语音在这台电脑上跑起来", bg=self.pal["card"], fg=self.pal["fg"],
+                 font=self.font_h2).pack(anchor="w")
+        tk.Label(htext,
+                 text="模型不在安装包里（约 230MB），开机待命按商店规则默认关闭，麦克风受系统隐私设置管。",
+                 bg=self.pal["card"], fg=self.pal["muted"], font=self.font_small,
+                 anchor="w", justify="left", wraplength=840).pack(anchor="w", pady=(4, 0))
+        self.setup_summary = tk.Label(hero, text="准备度 · 检查中", bg=self.pal["accent_soft"], fg=self.pal["accent"],
+                                      font=self.font_small, padx=12, pady=6)
+        self.setup_summary.pack(side="right", padx=(10, 0))
 
         act1, self.model_lbl = self._setup_row(
-            parent, "1", "识别与唤醒模型",
-            "没下过就喊不应（在「声音」上没反应）。下载时可以用别的页签，不影响录音设置。")
-        self.model_btn = self._button(act1, "下载模型（约 230MB）", self._download_models,
-                                      primary=True)
+            parent, "download", "识别与唤醒模型",
+            "没下过就喊不应。下载时切到别的页签照常操作，不会卡住窗口。")
+        self.model_btn = self._button(act1, "下载模型（约 230MB）", self._download_models, primary=True)
         self.model_btn.pack(side="left")
         self._button(act1, "只检查状态", self._refresh_setup).pack(side="left", padx=8)
 
         act2, self.startup_lbl = self._setup_row(
-            parent, "2", "开机待命",
-            "商店规则不允许装完就自启，要在系统「启动」页里打开一次「希沃语音待命」。")
+            parent, "power", "开机待命",
+            "商店版默认不自启。点右侧跳到系统「启动」页，打开「希沃语音待命」即可。")
         self._button(act2, "打开启动设置", self._open_startup, primary=True).pack(side="left")
-        self._button(act2, "复制说法", lambda: self._copy("设置 → 应用 → 启动")).pack(
-            side="left", padx=8)
+        self._button(act2, "复制设置路径", lambda: self._copy("设置 → 应用 → 启动")).pack(side="left", padx=8)
 
         act3, self.mic_lbl = self._setup_row(
-            parent, "3", "麦克风权限",
-            "隐私设置挡住时，设备列表里还看得见麦克风，一录音就失败，报错也很含糊。")
-        self._button(act3, "打开麦克风权限", self._open_mic, primary=True).pack(
-            side="left", padx=(0, 8))
+            parent, "mic", "麦克风权限",
+            "隐私开关关掉时，麦克风仍能被看到、一录就失败，点右侧打开即可。")
+        self._button(act3, "打开麦克风权限", self._open_mic, primary=True).pack(side="left", padx=(0, 8))
         self._button(act3, "检测麦克风", self._probe_mic).pack(side="left")
 
-        tk.Label(parent,
-                 text="大模型接口与 Key 在网页管理站「AI 模型」里填（配过会云同步下来）；"
-                      "不填也能用网格、标记、固定短语这些离线能力。",
-                 bg=BG, fg=MUTED, font=self.font_small, anchor="w",
-                 justify="left").pack(fill="x", padx=12, pady=(8, 0))
+        foot_c = ui_kit.RoundedCard(tk, parent, self.pal, bg_key="card2", pad=12)
+        foot_c.pack(fill="x", padx=14, pady=(4, 10))
+        self._cards.append(foot_c)
+        foot = foot_c.body
+        tk.Label(foot, text="大模型接口与 Key 在网页管理站「AI 模型」里配，云端会自动同步到这台电脑。",
+                 bg=self.pal["card2"], fg=self.pal["muted"], font=self.font_small,
+                 anchor="w", justify="left", wraplength=660).pack(side="left", fill="x", expand=True)
+        self._button(foot, "打开网页管理站", self._open_web, primary=True).pack(side="right")
 
-    def _setup_row(self, parent: Any, num: str, title: str, hint: str):
-        """一行一步：标题 + 右侧状态 + 说明 + 按钮条。返回（按钮条, 状态标签）。"""
-        card = tk.Frame(parent, bg=CARD)
-        card.pack(fill="x", padx=12, pady=4)
-        top = tk.Frame(card, bg=CARD)
-        top.pack(fill="x", padx=16, pady=(10, 0))
-        tk.Label(top, text=f"{num}. {title}", bg=CARD, fg=FG, font=self.font,
+    def _setup_row(self, parent: Any, icon_kind: str, title: str, hint: str):
+        card = self._pack_card(parent, pad=13, pady=(4, 4))
+        head = tk.Frame(card, bg=self.pal["card"])
+        head.pack(fill="x")
+        badge = tk.Label(head, text="  ", bg=self.pal["accent_soft"], fg=self.pal["accent"], font=self.font_small)
+        ic = ui_kit.icon_photo(tk, icon_kind, self.pal["accent"], 20)
+        if ic is not None:
+            badge.configure(image=ic, text="")
+            self._photo_keep.append(ic)
+        badge.pack(side="left", padx=(0, 12), ipadx=4, ipady=4)
+        tk.Label(head, text=title, bg=self.pal["card"], fg=self.pal["fg"], font=self.font_h2,
                  anchor="w").pack(side="left")
-        state = tk.Label(top, text="检查中…", bg=CARD, fg=MUTED, font=self.font_small,
-                         anchor="e")
+        state = tk.Label(head, text="检查中…", bg=self.pal["accent_soft"], fg=self.pal["accent"],
+                         font=self.font_small, anchor="e", padx=10, pady=4)
         state.pack(side="right")
-        tk.Label(card, text=hint, bg=CARD, fg=MUTED, font=self.font_small, anchor="w",
-                 justify="left").pack(fill="x", padx=16)
-        bar = tk.Frame(card, bg=CARD)
-        bar.pack(fill="x", padx=16, pady=(8, 12))
-        return bar, state
+        bar = tk.Frame(card, bg=self.pal["card"])
+        bar.pack(fill="x", pady=(8, 0))
+        btns = tk.Frame(bar, bg=self.pal["card"])
+        btns.pack(side="right")
+        tk.Label(bar, text=hint, bg=self.pal["card"], fg=self.pal["muted"], font=self.font_small,
+                 anchor="w", justify="left", wraplength=520).pack(side="left", fill="x", expand=True, padx=(2, 10))
+        return btns, state
 
     def _refresh_setup(self) -> None:
         try:
             st = envcheck.model_status(self.data_dir)
         except Exception as e:
-            self.model_lbl.configure(text=f"查不到：{e}", fg=ERR)
+            self.model_lbl.configure(text=f"查不到：{e}", fg=self.pal["err"])
             return
         if st["ready"]:
-            self.model_lbl.configure(text="已就绪", fg=OK)
+            self.model_lbl.configure(text="已就绪", fg=self.pal["ok"])
             try:
                 self.model_btn.configure(state="disabled", text="模型已在本地")
             except Exception:
                 pass
         else:
-            self.model_lbl.configure(text="缺 " + "、".join(st["missing"]), fg=WARN)
+            self.model_lbl.configure(text="缺 " + "、".join(st["missing"]), fg=self.pal["warn"])
             try:
                 self.model_btn.configure(state="normal", text="下载模型（约 230MB）")
             except Exception:
                 pass
         if not getattr(self, "_mic_checked", False):
-            self.mic_lbl.configure(text="点「检测麦克风」试一下", fg=MUTED)
+            self.mic_lbl.configure(text="点「检测麦克风」试一下", fg=self.pal["muted"])
+        if hasattr(self, "setup_summary"):
+            ready_n = 1 if st["ready"] else 0
+            if getattr(self, "_mic_checked", False) and self.mic_lbl.cget("fg") == self.pal["ok"]:
+                ready_n += 1
+            self.setup_summary.configure(text=f"准备度 {ready_n} / 3")
         self.startup_lbl.configure(
-            text="要手动开一次" if envcheck.is_windows() else "只在 Windows 有效", fg=MUTED)
+            text="要手动开一次" if envcheck.is_windows() else "只在 Windows 有效", fg=self.pal["muted"])
 
     def _download_models(self) -> None:
         if self._downloading:
@@ -279,7 +509,7 @@ class Client:
             self.model_btn.configure(state="disabled", text="正在下载…")
         except Exception:
             pass
-        self.model_lbl.configure(text="下载中…", fg=ACCENT)
+        self.model_lbl.configure(text="下载中…", fg=self.pal["accent"])
         self._status("开始下载模型，过程中可以继续用别的页签")
 
         def work() -> None:
@@ -296,24 +526,24 @@ class Client:
     def _open_startup(self) -> None:
         ok, detail = envcheck.open_settings("startup")
         if ok:
-            self.startup_lbl.configure(text="设置页已打开", fg=ACCENT)
+            self.startup_lbl.configure(text="设置页已打开", fg=self.pal["accent"])
             self._status(envcheck.startup_hint())
         else:
-            self.startup_lbl.configure(text="没打开，手动去设置", fg=WARN)
+            self.startup_lbl.configure(text="没打开，手动去设置", fg=self.pal["warn"])
             self._status(f"{detail}｜手动：设置 → 应用 → 启动")
 
     def _open_mic(self) -> None:
         ok, detail = envcheck.open_settings("microphone")
         if ok:
-            self.mic_lbl.configure(text="设置页已打开：允许桌面应用访问麦克风", fg=ACCENT)
+            self.mic_lbl.configure(text="设置页已打开：允许桌面应用访问麦克风", fg=self.pal["accent"])
             self._status("在打开的页面里把「让桌面应用访问你的麦克风」打开，再点「检测麦克风」")
         else:
-            self.mic_lbl.configure(text="没打开，手动去设置", fg=WARN)
+            self.mic_lbl.configure(text="没打开，手动去设置", fg=self.pal["warn"])
             self._status(f"{detail}｜手动：设置 → 隐私和安全性 → 麦克风")
 
     def _probe_mic(self) -> None:
         self._mic_checked = True
-        self.mic_lbl.configure(text="检测中…", fg=MUTED)
+        self.mic_lbl.configure(text="检测中…", fg=self.pal["muted"])
 
         def work() -> None:
             try:
@@ -336,42 +566,50 @@ class Client:
     # ------------------------------------------------------------ 本机应用页
 
     def _build_apps_tab(self, parent: Any) -> None:
-        bar = tk.Frame(parent, bg=BG)
-        bar.pack(fill="x", padx=12, pady=(12, 6))
-        tk.Label(bar, text="搜索", bg=BG, fg=MUTED, font=self.font).pack(side="left")
+        p = self.pal
+        search = self._pack_card(parent, pad=14, pady=(8, 6), bg_key="card")
+        ic = ui_kit.icon_photo(tk, "search", p["accent"], 20)
+        if ic is not None:
+            tk.Label(search, image=ic, bg=p["card"]).pack(side="left", padx=(2, 10))
+        self._photo_keep.extend([x for x in (ic,) if x is not None])
+        tk.Label(search, text="搜索", bg=p["card"], fg=p["muted"], font=self.font).pack(side="left", padx=(0, 8))
         self.q_var = tk.StringVar()
-        entry = tk.Entry(bar, textvariable=self.q_var, bg=CARD, fg=FG, relief="flat",
-                         insertbackground=FG, font=self.font)
-        entry.pack(side="left", fill="x", expand=True, padx=8, ipady=5)
-        self.q_var.trace_add("write", lambda *_a: self._filter())
-        self.count_lbl = tk.Label(bar, text="", bg=BG, fg=MUTED, font=self.font_small)
-        self.count_lbl.pack(side="left")
+        _, entry = self._entry(search, self.q_var)
+        entry.master.pack(side="left", fill="x", expand=True, padx=(0, 12))
+        self.count_lbl = tk.Label(search, text="", bg=p["accent_soft"], fg=p["accent"],
+                                  font=self.font_small, padx=10, pady=4)
+        self.count_lbl.pack(side="right")
 
-        wrap = tk.Frame(parent, bg=BG)
-        wrap.pack(fill="both", expand=True, padx=12)
+        body, wrap_holder = self._card(parent, pad=8, bg_key="card")
+        wrap_holder.pack(fill="both", expand=True, padx=14, pady=4)
         cols = ("label", "kind", "target", "source")
-        self.tree = ttk.Treeview(wrap, columns=cols, show="headings", selectmode="browse")
+        self.tree = ttk.Treeview(body, columns=cols, show="headings", selectmode="browse")
         for col, title, width, anchor in (
             ("label", "名称", 260, "w"),
             ("kind", "类型", 90, "w"),
-            ("target", "启动目标 / 路径", 460, "w"),
+            ("target", "启动目标 / 路径", 480, "w"),
             ("source", "来源", 110, "w"),
         ):
             self.tree.heading(col, text=title)
             self.tree.column(col, width=width, anchor=anchor, stretch=(col == "target"))
-        vsb = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
+        vsb = ttk.Scrollbar(body, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=vsb.set)
         self.tree.pack(side="left", fill="both", expand=True)
         vsb.pack(side="left", fill="y")
+        try:
+            self.tree.tag_configure("odd", background=p["card"])
+            self.tree.tag_configure("even", background=p["bg_alt"])
+        except Exception:
+            pass
         self.tree.bind("<Double-1>", lambda _e: self._alias_from_selection())
 
-        foot = tk.Frame(parent, bg=BG)
-        foot.pack(fill="x", padx=12, pady=10)
+        foot = tk.Frame(parent, bg=p["bg"])
+        foot.pack(fill="x", padx=14, pady=(8, 10))
         self._button(foot, "设为应用别名…", self._alias_from_selection, primary=True).pack(side="left")
         self._button(foot, "启动一次", self._launch_selection).pack(side="left", padx=8)
         self._button(foot, "打开所在位置", self._reveal_selection).pack(side="left")
-        tk.Label(foot, text="双击一行也能存别名；存过之后说这个别名就能打开",
-                 bg=BG, fg=MUTED, font=self.font_small).pack(side="right")
+        tk.Label(foot, text="双击一行也能存别名", bg=p["bg"], fg=p["muted"],
+                 font=self.font_small).pack(side="right")
 
     def _filter(self) -> None:
         self.view = L.filter_rows(self.rows, self.q_var.get())
@@ -383,6 +621,11 @@ class Client:
             self.tree.insert("", "end", iid=str(i),
                              values=(row[0], row[1], row[2], row[3]))
         self.count_lbl.configure(text=f"{len(self.view)} / {len(self.rows)} 条")
+        for i in self.tree.get_children():
+            try:
+                self.tree.item(i, tags=("even" if int(i) % 2 else "odd",))
+            except Exception:
+                pass
 
     def _selected_entry(self) -> dict[str, Any] | None:
         sel = self.tree.selection()
@@ -417,28 +660,34 @@ class Client:
             self._status(f"「{alias}」已存成应用别名，说「打开{alias}」就能开")
 
     def _ask_alias(self, preset: str, target: str) -> tuple[str, list[str]] | None:
+        p = self.pal
         dlg = tk.Toplevel(self.root)
         dlg.title("设为应用别名")
-        dlg.configure(bg=BG)
-        dlg.geometry("560x260")
+        dlg.configure(bg=p["bg"])
+        dlg.geometry("620x310")
         dlg.transient(self.root)
         dlg.grab_set()
 
-        tk.Label(dlg, text="说出口的名字（不用全称）", bg=BG, fg=MUTED,
-                 font=self.font_small).pack(anchor="w", padx=16, pady=(16, 4))
+        tk.Label(dlg, text="设为应用别名", bg=p["bg"], fg=p["fg"], font=self.font_h2).pack(anchor="w", padx=24, pady=(22, 2))
+        tk.Label(dlg, text="以后说一句短名字，就能打开这个程序。", bg=p["bg"], fg=p["muted"],
+                 font=self.font_small).pack(anchor="w", padx=24, pady=(0, 12))
+
+        card = ui_kit.RoundedCard(tk, dlg, p, bg_key="card", pad=16)
+        card.pack(fill="x", padx=20)
+        body = card.body
+        tk.Label(body, text="说出口的名字（不用全称）", bg=p["card"], fg=p["muted"],
+                 font=self.font_small).pack(anchor="w", pady=(0, 4))
         var = tk.StringVar(value=preset)
-        box = tk.Entry(dlg, textvariable=var, bg=CARD, fg=FG, relief="flat",
-                       insertbackground=FG, font=self.font)
-        box.pack(fill="x", padx=16, ipady=6)
+        sh1, box = self._entry(body, var, width=50)
+        sh1.pack(fill="x", pady=(0, 10))
+
+        tk.Label(body, text="启动目标（程序路径，或 shell:AppsFolder\\<AppID>）", bg=p["card"], fg=p["muted"],
+                 font=self.font_small).pack(anchor="w", pady=(2, 4))
+        tvar = tk.StringVar(value=target)
+        sh2, tbox = self._entry(body, tvar, width=50, font=self.font_small)
+        sh2.pack(fill="x")
         box.focus_set()
         box.select_range(0, "end")
-
-        tk.Label(dlg, text="启动目标（程序路径，或 shell:AppsFolder\\<AppID>）", bg=BG, fg=MUTED,
-                 font=self.font_small).pack(anchor="w", padx=16, pady=(12, 4))
-        tvar = tk.StringVar(value=target)
-        tbox = tk.Entry(dlg, textvariable=tvar, bg=CARD, fg=FG, relief="flat",
-                        insertbackground=FG, font=self.font_small)
-        tbox.pack(fill="x", padx=16, ipady=5)
 
         out: dict[str, Any] = {}
 
@@ -454,8 +703,8 @@ class Client:
             out["value"] = (name, [goal])
             dlg.destroy()
 
-        row = tk.Frame(dlg, bg=BG)
-        row.pack(fill="x", padx=16, pady=14)
+        row = tk.Frame(dlg, bg=p["bg"])
+        row.pack(fill="x", padx=20, pady=16)
         self._button(row, "存下来", ok, primary=True).pack(side="right")
         self._button(row, "取消", dlg.destroy).pack(side="right", padx=8)
         dlg.bind("<Return>", lambda _e: ok())
@@ -513,36 +762,53 @@ class Client:
     # ------------------------------------------------------------ 别名页
 
     def _build_alias_tab(self, parent: Any) -> None:
-        note = tk.Frame(parent, bg=BG)
-        note.pack(fill="x", padx=12, pady=(12, 6))
-        tk.Label(note, text="这里是 data/apps.json：和网页管理站、云同步用的是同一份。"
-                            "改名/新增后不用重启待命进程，下一句就生效。",
-                 bg=BG, fg=MUTED, font=self.font_small, anchor="w",
-                 justify="left").pack(fill="x")
+        p = self.pal
+        head = self._pack_card(parent, pad=16, pady=(8, 6))
+        left = tk.Frame(head, bg=p["card"])
+        left.pack(side="left", fill="x", expand=True)
+        tk.Label(left, text="说「打开某某」，它就按这里的对应关系启动", bg=p["card"], fg=p["fg"],
+                 font=self.font_h2).pack(anchor="w")
+        tk.Label(left, text="与 data/apps.json、网页管理站和云同步共用一份，保存后下一句就生效。",
+                 bg=p["card"], fg=p["muted"], font=self.font_small).pack(anchor="w", pady=(4, 0))
+        self.alias_count = tk.Label(head, text="0 条别名", bg=p["accent_soft"], fg=p["accent"],
+                                    font=self.font_small, padx=10, pady=4)
+        self.alias_count.pack(side="right")
 
-        wrap = tk.Frame(parent, bg=BG)
-        wrap.pack(fill="both", expand=True, padx=12)
-        self.alias_tree = ttk.Treeview(wrap, columns=("alias", "target"),
+        body, wrap_holder = self._card(parent, pad=8, bg_key="card")
+        wrap_holder.pack(fill="both", expand=True, padx=14, pady=4)
+        self.alias_tree = ttk.Treeview(body, columns=("alias", "target"),
                                        show="headings", selectmode="browse")
         self.alias_tree.heading("alias", text="说法")
         self.alias_tree.heading("target", text="启动目标")
-        self.alias_tree.column("alias", width=220, anchor="w")
-        self.alias_tree.column("target", width=560, anchor="w", stretch=True)
-        vsb = ttk.Scrollbar(wrap, orient="vertical", command=self.alias_tree.yview)
+        self.alias_tree.column("alias", width=230, anchor="w")
+        self.alias_tree.column("target", width=580, anchor="w", stretch=True)
+        vsb = ttk.Scrollbar(body, orient="vertical", command=self.alias_tree.yview)
         self.alias_tree.configure(yscrollcommand=vsb.set)
         self.alias_tree.pack(side="left", fill="both", expand=True)
         vsb.pack(side="left", fill="y")
+        try:
+            self.alias_tree.tag_configure("odd", background=p["card"])
+            self.alias_tree.tag_configure("even", background=p["bg_alt"])
+        except Exception:
+            pass
 
-        foot = tk.Frame(parent, bg=BG)
-        foot.pack(fill="x", padx=12, pady=10)
+        foot = tk.Frame(parent, bg=p["bg"])
+        foot.pack(fill="x", padx=14, pady=(8, 10))
         self._button(foot, "新增…", self._add_alias_dialog, primary=True).pack(side="left")
         self._button(foot, "编辑…", self._edit_alias_dialog).pack(side="left", padx=8)
-        self._button(foot, "删除", self._delete_alias).pack(side="left")
+        self._button(foot, "删除", self._delete_alias, danger=True).pack(side="left")
 
     def _fill_alias_tree(self) -> None:
         self.alias_tree.delete(*self.alias_tree.get_children())
         for i, (alias, target) in enumerate(L.alias_rows(self.user)):
             self.alias_tree.insert("", "end", iid=str(i), values=(alias, target))
+        try:
+            for i in self.alias_tree.get_children():
+                self.alias_tree.item(i, tags=("even" if int(i) % 2 else "odd",))
+            if hasattr(self, "alias_count"):
+                self.alias_count.configure(text=f"{len(self.user)} 条别名")
+        except Exception:
+            pass
 
     def _selected_alias(self) -> str | None:
         sel = self.alias_tree.selection()
@@ -614,71 +880,72 @@ class Client:
     # ------------------------------------------------------------ 朗读页
 
     def _build_tts_tab(self, parent: Any) -> None:
-        """念不念、用什么音色、多快。"讲台"场景最常被问的两个问题都在这一页。"""
-        card = tk.Frame(parent, bg=CARD)
-        card.pack(fill="x", padx=12, pady=(12, 8))
-
-        self.tts_state = tk.Label(card, text="", bg=CARD, fg=FG, font=self.font,
-                                  anchor="w", justify="left")
-        self.tts_state.pack(fill="x", padx=16, pady=(14, 4))
-        self.tts_hint = tk.Label(card, text="", bg=CARD, fg=MUTED, font=self.font_small,
+        """念不念、用什么音色、多快。"""
+        p = self.pal
+        stc = self._pack_card(parent, pad=18, pady=(8, 5), bg_key="card2")
+        tk.Label(stc, text="当前朗读状态", bg=p["card2"], fg=p["muted"], font=self.font_small).pack(anchor="w")
+        self.tts_state = tk.Label(stc, text="", bg=p["card2"], fg=p["fg"], font=self.font_h2, anchor="w", justify="left")
+        self.tts_state.pack(fill="x", pady=(4, 4))
+        self.tts_hint = tk.Label(stc, text="", bg=p["card2"], fg=p["muted"], font=self.font_small,
                                  anchor="w", justify="left")
-        self.tts_hint.pack(fill="x", padx=16, pady=(0, 12))
+        self.tts_hint.pack(fill="x")
 
+        card = self._pack_card(parent, pad=20, pady=(5, 5))
         self.t_enabled = tk.BooleanVar(value=True)
-        tk.Checkbutton(card, text="让助手把回话念出来（关掉只看屏幕提示条，功能照常）",
-                       variable=self.t_enabled, bg=CARD, fg=FG, selectcolor=CARD,
-                       activebackground=CARD, activeforeground=ACCENT, font=self.font,
-                       anchor="w").pack(fill="x", padx=16, pady=(0, 6))
+        sw = ui_kit.SwitchRow(tk, card, "让助手把回话念出来（关掉只看屏幕提示条，功能照常）",
+                              self.t_enabled, p, font=self.font, command=self._save_tts)
+        sw.pack(fill="x", pady=(0, 14))
+        self._switches.append(sw)
 
-        row1 = tk.Frame(card, bg=CARD)
-        row1.pack(fill="x", padx=16, pady=4)
-        tk.Label(row1, text="音色", bg=CARD, fg=MUTED, font=self.font_small,
+        row1 = tk.Frame(card, bg=p["card"])
+        row1.pack(fill="x", pady=(0, 10))
+        tk.Label(row1, text="音色", bg=p["card"], fg=p["muted"], font=self.font,
                  width=10, anchor="w").pack(side="left")
         names = ttssettings.voices()
         self.t_voice_names = names
         self.t_voice = tk.StringVar(value="")
-        box = ttk.Combobox(row1, textvariable=self.t_voice, width=34, values=names,
-                           font=self.font_small)
+        box = ttk.Combobox(row1, textvariable=self.t_voice, width=30, values=names, font=self.font_small)
         box.pack(side="left")
         if not names:
             box.configure(state="normal")
-        tk.Label(row1, text="（可只填关键字，如 Huihui / Xiaoxiao）", bg=CARD, fg=MUTED,
-                 font=self.font_small).pack(side="left", padx=8)
+        tk.Label(row1, text="可只填关键字，例如 Huihui / Xiaoxiao", bg=p["card"], fg=p["muted"],
+                 font=self.font_small).pack(side="left", padx=10)
 
-        row2 = tk.Frame(card, bg=CARD)
-        row2.pack(fill="x", padx=16, pady=(4, 12))
-        tk.Label(row2, text="语速", bg=CARD, fg=MUTED, font=self.font_small,
-                 width=10, anchor="w").pack(side="left")
+        chips = tk.Frame(card, bg=p["card"])
+        chips.pack(fill="x", padx=(0, 0), pady=(0, 12))
+        tk.Label(chips, text="快捷音色", bg=p["card"], fg=p["dim"], font=self.font_small).pack(side="left", padx=(0, 8))
+        for vname in ("Huihui", "Xiaoxiao", "Yaoyao", "Yunxi", "Yunyang", "Aria"):
+            b = self._button(chips, vname, lambda n=vname: (self.t_voice.set(n), self._save_tts()))
+            b.pack(side="left", padx=(0, 6))
+
+        row2 = tk.Frame(card, bg=p["card"])
+        row2.pack(fill="x")
         self.t_rate = tk.IntVar(value=ttssettings.DEFAULT_RATE)
-        tk.Scale(row2, from_=ttssettings.MIN_RATE, to=ttssettings.MAX_RATE, resolution=10,
-                 orient="horizontal", variable=self.t_rate, bg=CARD, fg=FG,
-                 troughcolor=LINE, highlightthickness=0, length=320,
-                 font=self.font_small, activebackground=ACCENT).pack(side="left")
-        tk.Label(row2, text="200 是常态；赶时间往 240~280 调，讲台吵就往 180 调",
-                 bg=CARD, fg=MUTED, font=self.font_small).pack(side="left", padx=10)
+        sl = ui_kit.SliderRow(tk, card, "语速", self.t_rate, ttssettings.MIN_RATE, ttssettings.MAX_RATE,
+                              10, p, width=330, fmt=lambda v: str(int(round(float(v)))), font=self.font)
+        sl.pack(fill="x", pady=(2, 6))
+        self._sliders.append(sl)
+        tk.Label(card, text="200 是常态；赶时间往 240~280 调，讲台吵就往 180 调",
+                 bg=p["card"], fg=p["dim"], font=self.font_small).pack(anchor="w", padx=(0, 0))
 
-        act = tk.Frame(parent, bg=BG)
-        act.pack(fill="x", padx=12)
+        act = tk.Frame(parent, bg=p["bg"])
+        act.pack(fill="x", padx=14, pady=(8, 2))
         self._button(act, "试听一句", self._preview_tts, primary=True).pack(side="left")
         self._button(act, "保存朗读设置", self._save_tts).pack(side="left", padx=8)
-
-        note = tk.Label(
-            parent,
-            text="和网页管理站「语音朗读」那一页是同一份 data/tts.json：这边改完立刻生效，"
-                 "网页改完 2 秒内跟上，都不用重启待命。试听用的是保存前的当前选择。",
-            bg=BG, fg=MUTED, font=self.font_small, anchor="w", justify="left")
-        note.pack(fill="x", padx=12, pady=(10, 0))
+        tk.Label(parent,
+                 text="与网页「语音朗读」共用 data/tts.json：这边改完立即生效，网页改完 2 秒内跟上，不用重启待命。",
+                 bg=p["bg"], fg=p["muted"], font=self.font_small, anchor="w", justify="left",
+                 wraplength=820).pack(fill="x", padx=18, pady=(4, 0))
 
     def _refresh_tts(self) -> None:
         try:
             st = ttssettings.settings(ttssettings.file_path(), lang=self.cfg.language)
         except Exception as e:
-            self.tts_state.configure(text=f"读不到朗读设置：{e}", fg=ERR)
+            self.tts_state.configure(text=f"读不到朗读设置：{e}", fg=self.pal["err"])
             return
         self.tts_state.configure(
             text=f"朗读：{'开' if st['enabled'] else '关'}　音色 {st['voice']}　语速 {st['rate']}",
-            fg=OK if st["enabled"] else WARN)
+            fg=self.pal["ok"] if st["enabled"] else self.pal["warn"])
         extra = "音色列表读不到（非 Windows 或没装 SAPI），可以手填关键字" \
             if not self.t_voice_names else f"本机可用音色 {len(self.t_voice_names)} 个"
         comp = "被环境变量 VOXANCE_TTS* 固定，改文件不生效" \
@@ -720,69 +987,66 @@ class Client:
         threading.Thread(target=work, daemon=True).start()
 
     def _build_voice_tab(self, parent: Any) -> None:
-        card = tk.Frame(parent, bg=CARD)
-        card.pack(fill="x", padx=12, pady=(12, 8))
-
-        self.voice_state = tk.Label(card, text="", bg=CARD, fg=FG, font=self.font,
+        p = self.pal
+        stc = self._pack_card(parent, pad=18, pady=(8, 5), bg_key="card2")
+        tk.Label(stc, text="声纹识别状态", bg=p["card2"], fg=p["muted"], font=self.font_small).pack(anchor="w")
+        self.voice_state = tk.Label(stc, text="", bg=p["card2"], fg=p["fg"], font=self.font_h2,
                                     anchor="w", justify="left")
-        self.voice_state.pack(fill="x", padx=16, pady=(14, 4))
-        self.voice_hint = tk.Label(card, text="", bg=CARD, fg=MUTED, font=self.font_small,
+        self.voice_state.pack(fill="x", pady=(4, 4))
+        self.voice_hint = tk.Label(stc, text="", bg=p["card2"], fg=p["muted"], font=self.font_small,
                                    anchor="w", justify="left")
-        self.voice_hint.pack(fill="x", padx=16, pady=(0, 12))
+        self.voice_hint.pack(fill="x")
 
+        card = self._pack_card(parent, pad=20, pady=(5, 5))
         self.v_enabled = tk.BooleanVar(value=False)
-        tk.Checkbutton(card, text="只认我的声音（关掉就是谁喊都应）", variable=self.v_enabled,
-                       bg=CARD, fg=FG, selectcolor=CARD, activebackground=CARD,
-                       activeforeground=ACCENT, font=self.font,
-                       anchor="w").pack(fill="x", padx=16, pady=(0, 6))
+        sw = ui_kit.SwitchRow(tk, card, "只认我的声音（关掉就是谁喊都应）",
+                              self.v_enabled, p, font=self.font, command=self._save_voice)
+        sw.pack(fill="x", pady=(0, 14))
+        self._switches.append(sw)
 
-        row1 = tk.Frame(card, bg=CARD)
-        row1.pack(fill="x", padx=16, pady=4)
-        tk.Label(row1, text="判定阈值", bg=CARD, fg=MUTED, font=self.font_small,
-                 width=10, anchor="w").pack(side="left")
         self.v_threshold = tk.DoubleVar(value=0.62)
-        tk.Scale(row1, from_=0.30, to=0.90, resolution=0.01, orient="horizontal",
-                 variable=self.v_threshold, bg=CARD, fg=FG, troughcolor=LINE,
-                 highlightthickness=0, length=320, font=self.font_small,
-                 activebackground=ACCENT).pack(side="left")
-        tk.Label(row1, text="本人通常 ≥0.70，别人通常 ≤0.40；老被拒往 0.55 调",
-                 bg=CARD, fg=MUTED, font=self.font_small).pack(side="left", padx=10)
+        sl = ui_kit.SliderRow(tk, card, "判定阈值", self.v_threshold, 0.30, 0.90, 0.01, p,
+                              width=330, fmt=lambda v: f"{float(v):.2f}", font=self.font)
+        sl.pack(fill="x", pady=(0, 8))
+        self._sliders.append(sl)
+        tk.Label(card, text="本人通常 ≥0.70，别人通常 ≤0.40；老被拒往 0.55 调，偶尔放进别人往 0.68 调",
+                 bg=p["card"], fg=p["dim"], font=self.font_small).pack(anchor="w", pady=(0, 12))
 
-        row2 = tk.Frame(card, bg=CARD)
-        row2.pack(fill="x", padx=16, pady=(4, 12))
-        tk.Label(row2, text="免唤醒续说", bg=CARD, fg=MUTED, font=self.font_small,
+        row2 = tk.Frame(card, bg=p["card"])
+        row2.pack(fill="x")
+        tk.Label(row2, text="免唤醒续说", bg=p["card"], fg=p["muted"], font=self.font,
                  width=10, anchor="w").pack(side="left")
         self.v_followup = tk.Spinbox(row2, from_=5, to=120, increment=5, width=6,
-                                     bg=BG, fg=FG, insertbackground=FG,
-                                     relief="flat", font=self.font)
-        self.v_followup.pack(side="left", ipady=3)
-        tk.Label(row2, text="秒（确认是本人后，这段时间里接着说不用再喊唤醒词）",
-                 bg=CARD, fg=MUTED, font=self.font_small).pack(side="left", padx=8)
+                                     bg=p["card2"], fg=p["fg"], insertbackground=p["accent"],
+                                     buttonbackground=p["card2"], relief="flat",
+                                     highlightthickness=1, highlightbackground=p["line"], font=self.font)
+        self.v_followup.pack(side="left", ipady=4)
+        tk.Label(row2, text="秒（确认是本人后，这段时间接着说不用再喊唤醒词）",
+                 bg=p["card"], fg=p["muted"], font=self.font_small).pack(side="left", padx=10)
 
-        act = tk.Frame(parent, bg=BG)
-        act.pack(fill="x", padx=12)
+        act = tk.Frame(parent, bg=p["bg"])
+        act.pack(fill="x", padx=14, pady=(8, 2))
         self._button(act, "注册声纹（录 3 句）", self._enroll, primary=True).pack(side="left")
         self._button(act, "只测一句", self._test_voice).pack(side="left", padx=8)
-        self._button(act, "清除模板", self._clear_template).pack(side="left")
+        self._button(act, "清除模板", self._clear_template, danger=True).pack(side="left")
         self._button(act, "保存声纹设置", self._save_voice).pack(side="right")
 
-        note = tk.Label(parent, text="注册时按提示说 3 句、每句 3 秒；模型约 27MB，"
-                                     "没下过会先下载（voxance --prepare 也会下）。",
-                        bg=BG, fg=MUTED, font=self.font_small, anchor="w", justify="left")
-        note.pack(fill="x", padx=12, pady=(10, 0))
+        tk.Label(parent, text="注册时按提示说 3 句、每句 3 秒；模型约 27MB，没下过会先下载。模板只留本机，不上传云端。",
+                 bg=p["bg"], fg=p["muted"], font=self.font_small, anchor="w", justify="left",
+                 wraplength=820).pack(fill="x", padx=18, pady=(4, 0))
 
     def _refresh_voice(self) -> None:
         try:
             st = L.voiceprint_state()
         except Exception as e:
-            self.voice_state.configure(text=f"读不到声纹配置：{e}", fg=ERR)
+            self.voice_state.configure(text=f"读不到声纹配置：{e}", fg=self.pal["err"])
             return
         if st["enrolled"]:
             head = f"已注册（{st['enrolled_at'] or '时间未知'}）"
-            color = OK
+            color = self.pal["ok"]
         else:
             head = "还没注册"
-            color = WARN
+            color = self.pal["warn"]
         self.voice_state.configure(
             text=f"声纹：{head}　开关 {'开' if st['enabled'] else '关'}　"
                  f"阈值 {st['threshold']:.2f}　续说 {st['followup']} 秒",
@@ -1012,11 +1276,11 @@ class Client:
                 elif kind == "tts":
                     ok, msg = payload if isinstance(payload, tuple) else (False, str(payload))
                     self._status(str(msg))
-                    self.tts_state.configure(fg=OK if ok else ERR)
+                    self.tts_state.configure(fg=self.pal["ok"] if ok else self.pal["err"])
                 elif kind == "mic":
                     res = payload or {}
                     state = res.get("state", "unknown")
-                    color = OK if state == "ok" else (ERR if state in ("blocked", "error") else WARN)
+                    color = self.pal["ok"] if state == "ok" else (self.pal["err"] if state in ("blocked", "error") else self.pal["warn"])
                     self.mic_lbl.configure(text=envcheck.mic_hint(state), fg=color)
                     self._status(res.get("detail") or "")
         except queue.Empty:
@@ -1031,6 +1295,16 @@ def main(argv: list[str] | None = None) -> int:
         print("这台机器没有 tkinter，客户端窗口起不来。")
         print("命令行仍可用：voxance --enroll-speaker / voxance --paths")
         return 2
+    if platform.system() == "Windows":
+        try:
+            import ctypes
+            try:
+                ctypes.windll.shcore.SetProcessDpiAwareness(1)
+            except Exception:
+                ctypes.windll.user32.SetProcessDPIAware()
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("voxance.Voxance")
+        except Exception:
+            pass
     root = tk.Tk()
     try:
         client = Client(root)
