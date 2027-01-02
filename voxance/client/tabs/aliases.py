@@ -13,10 +13,8 @@ class AliasesTab:
         head = self._pack_card(parent, pad=16, pady=(8, 6))
         left = rt.tk.Frame(head, bg=p["card"])
         left.pack(side="left", fill="x", expand=True)
-        rt.tk.Label(left, text="说「打开某某」，它就按这里的对应关系启动", bg=p["card"], fg=p["fg"],
+        rt.tk.Label(left, text="应用别名", bg=p["card"], fg=p["fg"],
                  font=self.font_h2).pack(anchor="w")
-        rt.tk.Label(left, text="与 data/apps.json、网页管理站和云同步共用一份，保存后下一句就生效。",
-                 bg=p["card"], fg=p["muted"], font=self.font_small).pack(anchor="w", pady=(4, 0))
         self.alias_count = rt.tk.Label(head, text="0 条别名", bg=p["accent_soft"], fg=p["accent"],
                                     font=self.font_small, padx=10, pady=4)
         self.alias_count.pack(side="right")

@@ -129,8 +129,7 @@ class HealthTab:
         dlg.geometry("640x360")
         dlg.transient(self.root)
         dlg.grab_set()
-        rt.tk.Label(dlg, text="值只写入 Windows 当前用户环境变量；窗口不会回显已保存密码。",
-                    bg=p["bg"], fg=p["muted"], font=self.font_small).pack(anchor="w", padx=22, pady=(20, 12))
+
         vars_: dict[str, Any] = {}
         for key, label, secret in (
             ("VOXANCE_SYNC_URL", "同步地址", False),

@@ -32,8 +32,6 @@ class VoiceTab:
                               width=330, fmt=lambda v: f"{float(v):.2f}", font=self.font)
         sl.pack(fill="x", pady=(0, 8))
         self._sliders.append(sl)
-        rt.tk.Label(card, text="本人通常 ≥0.70，别人通常 ≤0.40；老被拒往 0.55 调，偶尔放进别人往 0.68 调",
-                 bg=p["card"], fg=p["dim"], font=self.font_small).pack(anchor="w", pady=(0, 12))
 
         row2 = rt.tk.Frame(card, bg=p["card"])
         row2.pack(fill="x")
@@ -44,8 +42,7 @@ class VoiceTab:
                                      buttonbackground=p["card2"], relief="flat",
                                      highlightthickness=1, highlightbackground=p["line"], font=self.font)
         self.v_followup.pack(side="left", ipady=4)
-        rt.tk.Label(row2, text="秒（确认是本人后，这段时间接着说不用再喊唤醒词）",
-                 bg=p["card"], fg=p["muted"], font=self.font_small).pack(side="left", padx=10)
+        rt.tk.Label(row2, text="秒", bg=p["card"], fg=p["muted"], font=self.font_small).pack(side="left", padx=10)
 
         wcard = self._pack_card(parent, pad=20, pady=(5, 5))
         rt.tk.Label(wcard, text="唤醒词", bg=p["card"], fg=p["muted"], font=self.font).pack(anchor="w")
@@ -72,9 +69,6 @@ class VoiceTab:
         self._button(act, "保存声纹设置", self._save_voice).pack(side="right")
         self._button(act, "校准唤醒灵敏度", self._calibrate_wake).pack(side="left", padx=8)
 
-        rt.tk.Label(parent, text="注册时按提示说 3 句、每句 3 秒；模型约 27MB，没下过会先下载。模板只留本机，不上传云端。",
-                 bg=p["bg"], fg=p["muted"], font=self.font_small, anchor="w", justify="left",
-                 wraplength=820).pack(fill="x", padx=18, pady=(4, 0))
 
     def _refresh_voice(self) -> None:
         try:

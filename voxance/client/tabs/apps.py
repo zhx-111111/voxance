@@ -118,19 +118,18 @@ class AppsTab:
         dlg.grab_set()
 
         rt.tk.Label(dlg, text="设为应用别名", bg=p["bg"], fg=p["fg"], font=self.font_h2).pack(anchor="w", padx=24, pady=(22, 2))
-        rt.tk.Label(dlg, text="以后说一句短名字，就能打开这个程序。", bg=p["bg"], fg=p["muted"],
-                 font=self.font_small).pack(anchor="w", padx=24, pady=(0, 12))
+
 
         card = ui_kit.RoundedCard(rt.tk, dlg, p, bg_key="card", pad=16)
         card.pack(fill="x", padx=20)
         body = card.body
-        rt.tk.Label(body, text="说出口的名字（不用全称）", bg=p["card"], fg=p["muted"],
+        rt.tk.Label(body, text="名字", bg=p["card"], fg=p["muted"],
                  font=self.font_small).pack(anchor="w", pady=(0, 4))
         var = rt.tk.StringVar(value=preset)
         sh1, box = self._entry(body, var, width=50)
         sh1.pack(fill="x", pady=(0, 10))
 
-        rt.tk.Label(body, text="启动目标（程序路径，或 shell:AppsFolder\\<AppID>）", bg=p["card"], fg=p["muted"],
+        rt.tk.Label(body, text="启动目标", bg=p["card"], fg=p["muted"],
                  font=self.font_small).pack(anchor="w", pady=(2, 4))
         tvar = rt.tk.StringVar(value=target)
         sh2, tbox = self._entry(body, tvar, width=50, font=self.font_small)

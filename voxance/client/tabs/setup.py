@@ -21,10 +21,6 @@ class SetupTab:
         htext.pack(side="left", fill="x", expand=True)
         rt.tk.Label(htext, text="三步让希沃语音在这台电脑上跑起来", bg=self.pal["card"], fg=self.pal["fg"],
                  font=self.font_h2).pack(anchor="w")
-        rt.tk.Label(htext,
-                 text="模型不在安装包里（约 230MB），开机待命按商店规则默认关闭，麦克风受系统隐私设置管。",
-                 bg=self.pal["card"], fg=self.pal["muted"], font=self.font_small,
-                 anchor="w", justify="left", wraplength=840).pack(anchor="w", pady=(4, 0))
         self.setup_summary = rt.tk.Label(hero, text="准备度 · 检查中", bg=self.pal["accent_soft"], fg=self.pal["accent"],
                                       font=self.font_small, padx=12, pady=6)
         self.setup_summary.pack(side="right", padx=(10, 0))
@@ -52,9 +48,8 @@ class SetupTab:
         foot_c.pack(fill="x", padx=14, pady=(4, 10))
         self._cards.append(foot_c)
         foot = foot_c.body
-        rt.tk.Label(foot, text="大模型接口与 Key 在网页管理站「AI 模型」里配，云端会自动同步到这台电脑。",
-                 bg=self.pal["card2"], fg=self.pal["muted"], font=self.font_small,
-                 anchor="w", justify="left", wraplength=660).pack(side="left", fill="x", expand=True)
+        rt.tk.Label(foot, text="AI 模型与 Key", bg=self.pal["card2"], fg=self.pal["muted"],
+                 font=self.font).pack(side="left", fill="x", expand=True)
         self._button(foot, "打开网页管理站", self._open_web, primary=True).pack(side="right")
 
     def _setup_row(self, parent: Any, icon_kind: str, title: str, hint: str):
