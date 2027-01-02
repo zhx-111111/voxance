@@ -105,7 +105,9 @@ class TestFrozen(PathsTestBase):
             sys.frozen = True
             sys.executable = str(fake_exe)
             self.assertTrue(paths.is_frozen())
-            self.assertEqual(paths.install_root(), Path(tmp))
+            # Windows 上临时目录可能是 8.3 短名（RUNNER~1），install_root() 会 resolve()，
+            # 所以两边都按真实路径比，别拿原始字符串对着比
+            self.assertEqual(paths.install_root(), Path(tmp).resolve())
 
     def test_resource_dir_prefers_meipass(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

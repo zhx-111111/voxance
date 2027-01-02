@@ -150,9 +150,18 @@ class TestShellTargets(unittest.TestCase):
         self.assertTrue(apps.looks_like_path("%ProgramFiles%\\a.exe"))
 
     def test_shell_target_goes_to_shell_not_path(self) -> None:
+        from unittest import mock
+
         user = {"计算器": ["shell:AppsFolder\\Calc!App"]}
-        msg, started = apps.launch("计算器", user, plat="Windows")
-        # 沙箱里没有 explorer.exe，这里只断言它不是被当成文件路径去查
+        # 别真去拉 explorer：Windows CI 上它存在，会把 started 变成 True；
+        # 这里只验证「shell: 目标交给 explorer 而不是当路径 stat」
+        with mock.patch.object(apps.subprocess, "Popen") as popen:
+            _msg, started = apps.launch("计算器", user, plat="Windows")
+        self.assertTrue(started)
+        self.assertTrue(popen.called)
+        self.assertIn("shell:AppsFolder", popen.call_args[0][0][-1])
+        with mock.patch.object(apps.subprocess, "Popen", side_effect=OSError("no explorer")):
+            msg, started = apps.launch("计算器", user, plat="Windows")
         self.assertFalse(started)
         self.assertIn("计算器", msg)
 
