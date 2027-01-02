@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 from typing import Any
 
-from ... import clientlogic as L, ui_kit, voiceprint
+from ... import clientlogic as L, ui_kit, voiceprint, wakesettings
 from .. import runtime as rt
 from ..constants import TITLE
 
@@ -47,6 +47,23 @@ class VoiceTab:
         rt.tk.Label(row2, text="秒（确认是本人后，这段时间接着说不用再喊唤醒词）",
                  bg=p["card"], fg=p["muted"], font=self.font_small).pack(side="left", padx=10)
 
+        wcard = self._pack_card(parent, pad=20, pady=(5, 5))
+        rt.tk.Label(wcard, text="唤醒词", bg=p["card"], fg=p["muted"], font=self.font).pack(anchor="w")
+        self.v_wake = rt.tk.Entry(wcard, bg=p["card2"], fg=p["fg"], insertbackground=p["accent"],
+                                  relief="flat", highlightthickness=1, highlightbackground=p["line"],
+                                  font=self.font)
+        self.v_wake.pack(fill="x", ipady=6, pady=(8, 8))
+        row3 = rt.tk.Frame(wcard, bg=p["card"])
+        row3.pack(fill="x")
+        rt.tk.Label(row3, text="灵敏度", bg=p["card"], fg=p["muted"], font=self.font,
+                    width=6, anchor="w").pack(side="left")
+        self.v_wake_thr = rt.tk.DoubleVar(value=0.25)
+        ws = ui_kit.SliderRow(rt.tk, row3, "", self.v_wake_thr, 0.10, 0.60, 0.01, p,
+                              width=260, fmt=lambda v: f"{float(v):.2f}", font=self.font)
+        ws.pack(side="left", fill="x", expand=True)
+        self._sliders.append(ws)
+        self._button(row3, "保存唤醒词", self._save_wake).pack(side="right", padx=6)
+
         act = rt.tk.Frame(parent, bg=p["bg"])
         act.pack(fill="x", padx=14, pady=(8, 2))
         self._button(act, "注册声纹（录 3 句）", self._enroll, primary=True).pack(side="left")
@@ -82,6 +99,13 @@ class VoiceTab:
         self.v_threshold.set(float(st["threshold"]))
         self.v_followup.delete(0, "end")
         self.v_followup.insert(0, str(int(st["followup"])))
+        try:
+            wk = wakesettings.settings(lang=self.cfg.language)
+            self.v_wake.delete(0, "end")
+            self.v_wake.insert(0, wakesettings.phrase_text(wk["phrases"]))
+            self.v_wake_thr.set(float(wk["threshold"]))
+        except Exception as e:
+            self._status(f"读不到唤醒词设置：{e}")
 
     def _save_voice(self) -> None:
         try:
@@ -94,6 +118,17 @@ class VoiceTab:
             return
         self._status(f"声纹已保存：{'开' if st['enabled'] else '关'}，"
                      f"阈值 {st['threshold']:.2f}，续说 {st['followup']} 秒（下一句就生效）")
+        self._refresh_voice()
+        self._sync_async()
+
+    def _save_wake(self) -> None:
+        try:
+            data = wakesettings.save(phrases=self.v_wake.get(), threshold=float(self.v_wake_thr.get()))
+        except Exception as e:
+            rt.messagebox.showerror(TITLE, f"保存失败：{e}")
+            return
+        self._status(f"唤醒词已保存：{wakesettings.phrase_text(data['phrases'])}，"
+                     f"灵敏度 {data['threshold']:.2f}（下一句就生效）")
         self._refresh_voice()
         self._sync_async()
 
@@ -165,13 +200,13 @@ class VoiceTab:
 
         def work() -> None:
             try:
-                from ... import device, wakecheck
+                from ... import wakecheck
 
                 threshold, message = wakecheck.calibrate(
                     self.cfg, self.data_dir, lambda text: self._q.put(("status", text)))
                 if "推荐" in message:
-                    device.set_user_env("VOXANCE_WAKE_THRESHOLD", f"{threshold:.2f}")
-                self._q.put(("done", message + ("；已写入用户环境变量" if "推荐" in message else "")))
+                    wakesettings.save(threshold=threshold)
+                self._q.put(("done", message + ("；已写入唤醒词设置" if "推荐" in message else "")))
             except Exception as e:
                 self._q.put(("error", f"校准失败：{e}"))
             finally:
