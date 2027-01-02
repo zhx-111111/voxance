@@ -87,6 +87,20 @@
             Enabled="false"
             DisplayName="希沃语音待命" />
         </uap5:Extension>
+
+        <!--
+          命令行别名。商店版没有控制台，装完又必须跑一次 voxance.exe 的 prepare
+          子命令来下载识别模型（230MB 不进包）。声明这个别名之后，cmd / PowerShell
+          里直接敲 voxance.exe 就能用，不用去 WindowsApps 目录里摸 exe 路径。
+          （XML 注释里不能出现连续两个减号，所以这里不写参数全称。）
+        -->
+        <uap5:Extension Category="windows.appExecutionAlias"
+                        Executable="voxance\voxance.exe"
+                        EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias>
+            <uap5:ExecutionAlias Alias="voxance.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
       </Extensions>
     </Application>
   </Applications>
