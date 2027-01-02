@@ -482,3 +482,451 @@ func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	_, _ = db.ExecContext(r.Context(), "DELETE FROM sessions WHERE hash=?", sess.Hash)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
+
+// ---- 设备与配置 -------------------------------------------------------------
+func (s *server) handleDevices(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		fail(w, http.StatusMethodNotAllowed, "只支持 GET")
+		return
+	}
+	db, ok := s.open(w)
+	if !ok {
+		return
+	}
+	defer db.Close()
+	if sess := s.auth(w, r, db, "web"); sess.Hash == "" {
+		return
+	}
+	rows, err := db.QueryContext(r.Context(), "SELECT id,name,public_key,last_seen FROM devices ORDER BY last_seen DESC")
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "读取设备失败")
+		return
+	}
+	defer rows.Close()
+	list := []map[string]any{}
+	for rows.Next() {
+		var id, name, pub, seen string
+		if rows.Scan(&id, &name, &pub, &seen) == nil {
+			list = append(list, map[string]any{"id": id, "name": name, "public_key": pub, "last_seen": seen})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "devices": list})
+}
+
+func requestedDevice(r *http.Request, sess session) (string, bool) {
+	if sess.Client == "windows" {
+		return sess.DeviceID, sess.DeviceID != ""
+	}
+	id := r.URL.Query().Get("device")
+	return id, idPattern.MatchString(id)
+}
+
+func (s *server) handleState(w http.ResponseWriter, r *http.Request) {
+	db, ok := s.open(w)
+	if !ok {
+		return
+	}
+	defer db.Close()
+	sess := s.auth(w, r, db, "")
+	if sess.Hash == "" {
+		return
+	}
+	device, valid := requestedDevice(r, sess)
+	if !valid {
+		fail(w, http.StatusBadRequest, "先选择一台已登记的 Windows 设备")
+		return
+	}
+	var registered int
+	if err := db.QueryRowContext(r.Context(), `SELECT 1 FROM devices WHERE id=?`, device).Scan(&registered); err != nil {
+		fail(w, http.StatusBadRequest, "这台设备尚未由 Windows 客户端登记")
+		return
+	}
+	if sess.Client == "windows" {
+		_, _ = db.ExecContext(r.Context(), "UPDATE devices SET last_seen=? WHERE id=?", time.Now().UTC().Format(time.RFC3339), device)
+	}
+	switch r.Method {
+	case http.MethodGet:
+		s.getState(w, r, db, device)
+	case http.MethodPost:
+		s.postState(w, r, db, device)
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		fail(w, http.StatusMethodNotAllowed, "只支持 GET / POST")
+	}
+}
+
+func stateRows(r *http.Request, db *sql.DB, device string) (map[string]json.RawMessage, string, error) {
+	rows, err := db.QueryContext(r.Context(), "SELECT key,value,updated_at FROM kv WHERE key LIKE ?", device+":%")
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	items := map[string]json.RawMessage{}
+	newest := ""
+	for rows.Next() {
+		var key, value, updated string
+		if err := rows.Scan(&key, &value, &updated); err != nil {
+			return nil, "", err
+		}
+		key = strings.TrimPrefix(key, device+":")
+		if !allowedKeys[key] {
+			continue
+		}
+		if json.Valid([]byte(value)) {
+			items[key] = sanitizeItem(key, json.RawMessage(value))
+		} else {
+			items[key] = json.RawMessage("{}")
+		}
+		if updated > newest {
+			newest = updated
+		}
+	}
+	var global string
+	if err := db.QueryRowContext(r.Context(), `SELECT updated_at FROM device_state WHERE device_id=?`, device).Scan(&global); err == nil && global != "" {
+		newest = global
+	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, "", err
+	}
+	return items, newest, rows.Err()
+}
+func (s *server) getState(w http.ResponseWriter, r *http.Request, db *sql.DB, device string) {
+	items, newest, err := stateRows(r, db, device)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "查询失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, payload{Items: items, UpdatedAt: newest})
+}
+func validateItems(items map[string]json.RawMessage) error {
+	if len(items) == 0 {
+		return errors.New("items 是空的")
+	}
+	for key, raw := range items {
+		if !allowedKeys[key] || !json.Valid(raw) {
+			return fmt.Errorf("有不允许或格式错误的键：%s", key)
+		}
+		if len(raw) > maxKeyValue {
+			return fmt.Errorf("%s 超过 256 KiB 单键上限", key)
+		}
+	}
+	return nil
+}
+func (s *server) postState(w http.ResponseWriter, r *http.Request, db *sql.DB, device string) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+	if err != nil || len(body) > maxBody {
+		fail(w, http.StatusRequestEntityTooLarge, "请求体超过 4 MiB")
+		return
+	}
+	var in payload
+	if err := json.Unmarshal(body, &in); err != nil {
+		fail(w, http.StatusBadRequest, "JSON 解析失败")
+		return
+	}
+	for key, raw := range in.Items {
+		in.Items[key] = sanitizeItem(key, raw)
+	}
+	if err := validateItems(in.Items); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_, current, err := stateRows(r, db, device)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "读取版本失败")
+		return
+	}
+	if in.BaseUpdatedAt != current {
+		items, _, _ := stateRows(r, db, device)
+		writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": "conflict", "current_updated_at": current, "items": items})
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	saved := []string{}
+	tx, err := db.BeginTx(r.Context(), nil)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "开启写入失败")
+		return
+	}
+	defer tx.Rollback()
+	for key, raw := range in.Items {
+		if string(raw) == "null" {
+			if _, err := tx.ExecContext(r.Context(), `DELETE FROM kv WHERE key=?`, device+":"+key); err != nil {
+				fail(w, http.StatusInternalServerError, "删除配置失败")
+				return
+			}
+		} else if _, err := tx.ExecContext(r.Context(), `INSERT INTO kv(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`, device+":"+key, string(raw), now); err != nil {
+			fail(w, http.StatusInternalServerError, "写入失败")
+			return
+		}
+		saved = append(saved, key)
+	}
+	if _, err := tx.ExecContext(r.Context(), `INSERT INTO device_state(device_id,updated_at) VALUES(?,?) ON CONFLICT(device_id) DO UPDATE SET updated_at=excluded.updated_at`, device, now); err != nil {
+		fail(w, http.StatusInternalServerError, "保存版本失败")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		fail(w, http.StatusInternalServerError, "提交写入失败")
+		return
+	}
+	sort.Strings(saved)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "saved": saved, "updated_at": now})
+}
+
+// ---- API Key 密文一次性投递 -------------------------------------------------
+func (s *server) handleKeyDeliveries(w http.ResponseWriter, r *http.Request) {
+	db, ok := s.open(w)
+	if !ok {
+		return
+	}
+	defer db.Close()
+	sess := s.auth(w, r, db, "")
+	if sess.Hash == "" {
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		if sess.Client != "windows" {
+			fail(w, http.StatusForbidden, "只有目标 Windows 设备能取密文")
+			return
+		}
+		rows, err := db.QueryContext(r.Context(), "SELECT id,provider_id,ciphertext,created_at FROM key_deliveries WHERE device_id=? ORDER BY created_at", sess.DeviceID)
+		if err != nil {
+			fail(w, http.StatusInternalServerError, "读取投递失败")
+			return
+		}
+		defer rows.Close()
+		list := []map[string]any{}
+		for rows.Next() {
+			var id, provider, cipher, at string
+			if rows.Scan(&id, &provider, &cipher, &at) == nil {
+				list = append(list, map[string]any{"id": id, "provider_id": provider, "ciphertext": cipher, "created_at": at})
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deliveries": list})
+	case http.MethodPost:
+		if sess.Client != "web" {
+			fail(w, http.StatusForbidden, "只有网页能发起投递")
+			return
+		}
+		var in struct {
+			DeviceID   string `json:"device_id"`
+			ProviderID string `json:"provider_id"`
+			Ciphertext string `json:"ciphertext"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 32<<10)).Decode(&in); err != nil {
+			fail(w, http.StatusBadRequest, "JSON 解析失败")
+			return
+		}
+		if !idPattern.MatchString(in.DeviceID) || !idPattern.MatchString(in.ProviderID) || len(in.Ciphertext) == 0 || len(in.Ciphertext) > maxCiphertext {
+			fail(w, http.StatusBadRequest, "设备、通道或密文格式不对")
+			return
+		}
+		var exists int
+		if db.QueryRowContext(r.Context(), "SELECT 1 FROM devices WHERE id=?", in.DeviceID).Scan(&exists) != nil {
+			fail(w, http.StatusNotFound, "目标设备不存在")
+			return
+		}
+		id, _ := token(18)
+		_, err := db.ExecContext(r.Context(), "INSERT INTO key_deliveries(id,device_id,provider_id,ciphertext,created_at) VALUES(?,?,?,?,?)", id, in.DeviceID, in.ProviderID, in.Ciphertext, time.Now().UTC().Format(time.RFC3339))
+		if err != nil {
+			fail(w, http.StatusInternalServerError, "保存密文失败")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+	default:
+		fail(w, http.StatusMethodNotAllowed, "只支持 GET / POST")
+	}
+}
+func (s *server) handleKeyAck(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		fail(w, http.StatusMethodNotAllowed, "只支持 POST")
+		return
+	}
+	db, ok := s.open(w)
+	if !ok {
+		return
+	}
+	defer db.Close()
+	sess := s.auth(w, r, db, "windows")
+	if sess.Hash == "" {
+		return
+	}
+	var in struct {
+		IDs []string `json:"ids"`
+	}
+	if json.NewDecoder(io.LimitReader(r.Body, 32<<10)).Decode(&in) != nil || len(in.IDs) == 0 || len(in.IDs) > 100 {
+		fail(w, http.StatusBadRequest, "确认列表格式不对")
+		return
+	}
+	for _, id := range in.IDs {
+		if idPattern.MatchString(id) {
+			_, _ = db.ExecContext(r.Context(), "DELETE FROM key_deliveries WHERE id=? AND device_id=?", id, sess.DeviceID)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// ---- 崩溃报告（只有用户当次同意才调用） ------------------------------------
+func (s *server) handleCrash(w http.ResponseWriter, r *http.Request) {
+	db, ok := s.open(w)
+	if !ok {
+		return
+	}
+	defer db.Close()
+	sess := s.auth(w, r, db, "")
+	if sess.Hash == "" {
+		return
+	}
+	switch r.Method {
+	case http.MethodPost:
+		if sess.Client != "windows" {
+			fail(w, http.StatusForbidden, "只有 Windows 客户端能上报")
+			return
+		}
+		var in struct {
+			Version string `json:"version"`
+			Message string `json:"message"`
+			Stack   string `json:"stack"`
+		}
+		if json.NewDecoder(io.LimitReader(r.Body, 128<<10)).Decode(&in) != nil || strings.TrimSpace(in.Message) == "" {
+			fail(w, http.StatusBadRequest, "报告格式不对")
+			return
+		}
+		if len(in.Message) > 2000 {
+			in.Message = in.Message[:2000]
+		}
+		if len(in.Stack) > 60000 {
+			in.Stack = in.Stack[:60000]
+		}
+		if len(in.Version) > 40 {
+			in.Version = in.Version[:40]
+		}
+		_, err := db.ExecContext(r.Context(), "INSERT INTO crashes(device_id,version,message,stack,created_at) VALUES(?,?,?,?,?)", sess.DeviceID, in.Version, in.Message, in.Stack, time.Now().UTC().Format(time.RFC3339))
+		if err != nil {
+			fail(w, http.StatusInternalServerError, "保存报告失败")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	case http.MethodGet:
+		if sess.Client != "web" {
+			fail(w, http.StatusForbidden, "只有网页能查看报告")
+			return
+		}
+		rows, err := db.QueryContext(r.Context(), "SELECT id,device_id,version,message,stack,created_at FROM crashes ORDER BY id DESC LIMIT 50")
+		if err != nil {
+			fail(w, http.StatusInternalServerError, "读取报告失败")
+			return
+		}
+		defer rows.Close()
+		list := []map[string]any{}
+		for rows.Next() {
+			var id int
+			var device, version, message, stack, at string
+			if rows.Scan(&id, &device, &version, &message, &stack, &at) == nil {
+				list = append(list, map[string]any{"id": id, "device_id": device, "version": version, "message": message, "stack": stack, "created_at": at})
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "reports": list})
+	case http.MethodDelete:
+		if sess.Client != "web" {
+			fail(w, http.StatusForbidden, "只有网页能清空报告")
+			return
+		}
+		_, _ = db.ExecContext(r.Context(), "DELETE FROM crashes")
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	default:
+		fail(w, http.StatusMethodNotAllowed, "只支持 GET / POST / DELETE")
+	}
+}
+
+// 网页明确点「试跑这一步」后才生成一次性请求；Windows 轮询执行并回执。
+func (s *server) handleMacroRun(w http.ResponseWriter, r *http.Request) {
+	db, ok := s.open(w)
+	if !ok {
+		return
+	}
+	defer db.Close()
+	sess := s.auth(w, r, db, "")
+	if sess.Hash == "" {
+		return
+	}
+	if r.Method == http.MethodGet {
+		if sess.Client != "windows" {
+			fail(w, http.StatusForbidden, "只有 Windows 能取操作请求")
+			return
+		}
+		rows, err := db.QueryContext(r.Context(), "SELECT id,name,step_index,created_at FROM macro_runs WHERE device_id=? AND status='queued' ORDER BY id LIMIT 10", sess.DeviceID)
+		if err != nil {
+			fail(w, http.StatusInternalServerError, "读取操作请求失败")
+			return
+		}
+		defer rows.Close()
+		items := []map[string]any{}
+		for rows.Next() {
+			var id, step int
+			var name, at string
+			if rows.Scan(&id, &name, &step, &at) == nil {
+				items = append(items, map[string]any{"id": id, "name": name, "step_index": step, "created_at": at})
+			}
+		}
+		rows.Close()
+		for _, item := range items {
+			_, _ = db.ExecContext(r.Context(), `UPDATE macro_runs SET status='running' WHERE id=? AND device_id=? AND status='queued'`, item["id"], sess.DeviceID)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": items})
+		return
+	}
+	if r.Method != http.MethodPost || sess.Client != "web" {
+		fail(w, http.StatusForbidden, "只有网页能发起单步试跑")
+		return
+	}
+	var in struct {
+		DeviceID  string `json:"device_id"`
+		Name      string `json:"name"`
+		StepIndex int    `json:"step_index"`
+	}
+	if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in) != nil || !idPattern.MatchString(in.DeviceID) || strings.TrimSpace(in.Name) == "" || in.StepIndex < 0 || in.StepIndex > 999 {
+		fail(w, http.StatusBadRequest, "试跑请求格式不对")
+		return
+	}
+	if len(in.Name) > 100 {
+		fail(w, http.StatusBadRequest, "操作名过长")
+		return
+	}
+	var registered int
+	if err := db.QueryRowContext(r.Context(), `SELECT 1 FROM devices WHERE id=?`, in.DeviceID).Scan(&registered); err != nil {
+		fail(w, http.StatusBadRequest, "目标设备尚未登记，不能试跑")
+		return
+	}
+	_, err := db.ExecContext(r.Context(), "INSERT INTO macro_runs(device_id,name,step_index,status,created_at) VALUES(?,?,?,'queued',?)", in.DeviceID, in.Name, in.StepIndex, time.Now().UTC().Format(time.RFC3339))
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "保存试跑请求失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *server) handleMacroAck(w http.ResponseWriter, r *http.Request) {
+	db, ok := s.open(w)
+	if !ok {
+		return
+	}
+	defer db.Close()
+	sess := s.auth(w, r, db, "windows")
+	if sess.Hash == "" {
+		return
+	}
+	var in struct {
+		ID     int    `json:"id"`
+		Status string `json:"status"`
+	}
+	if r.Method != http.MethodPost || json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in) != nil || in.ID <= 0 || (in.Status != "done" && in.Status != "failed") {
+		fail(w, http.StatusBadRequest, "回执格式不对")
+		return
+	}
+	_, err := db.ExecContext(r.Context(), "UPDATE macro_runs SET status=? WHERE id=? AND device_id=?", in.Status, in.ID, sess.DeviceID)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "保存回执失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
