@@ -4,10 +4,14 @@
 
 站内入口（需要 Tiana 登录）：<https://odnq0enxzm7d.tianacloud.site/web/odnq0enxzm7d/>
 
-页面上有九个标签页，全在同一页里切换，不再有单独页面：窗口里有哪些「快捷多步操作」（一句话连点）、光标上有什么标记、
+页面上有十一个标签页，全在同一页里切换，不再有单独页面：窗口里有哪些「快捷多步操作」（一句话连点）、光标上有什么标记、
 哪些口头说法对应哪个程序（应用别名）、哪些听错的字要纠正（听写别名）、「识别热词」、「声纹」、「语音朗读」、
-「AI 模型」（接口地址 / 模型名 / API Key + 备用轮转）、「导入导出」。
+「AI 模型」（接口地址 / 模型名 / API Key + 备用轮转）、「导入导出」、「指令」、「崩溃报告」。
 界面上的「宏」就是「快捷多步操作」，语音触发词不变。
+
+打开页面要先输**同步密码**换一张 12 小时会话票（存 `sessionStorage`）；「退出」会在服务端作废这张票。
+右上角还能看到当前设备，页面只读写这台设备的配置，网页与 Windows 客户端各管各的，互不串台。
+第二次打开起有 Service Worker 缓存，断网也能看已有配置，还能「添加到主屏幕」当 PWA 用。
 
 页面本身是 React 重写过的：每个页签都带图标、深浅两套配色（「自动 / 浅色 / 深色」三态，选过就记在浏览器里），
 卡片用液态玻璃材质；窄屏（手机）时侧栏变横向滑动菜单，主题切换收成一个按钮，点一下在「自动 → 浅色 → 深色」里轮换。
@@ -20,14 +24,15 @@
 | `marks` | `data/marks.json` | 命名标记：名字 → 屏幕像素 x,y |
 | `apps` | `data/apps.json` | 自定义「打开 X」：口头说法 → 启动目标列表 |
 | `aliases` | `data/aliases.json` | 听写纠错：听错的词 → 正确的词 |
-| `llm` | `data/llm.json` | 大模型接口：`providers[]`，每条含 `base_url` / `model` / `api_key` / `vision` / `max_tokens` / `temperature` |
+| `llm` | `data/llm.json` | 大模型接口：`providers[]`，每条含 `base_url` / `model` / `api_key_env`（只存变量名）/ `key_hint`（掩码）/ `vision` / `max_tokens` / `temperature`；**任何 Key 明文都不落这里** |
 | `hotwords` | `data/hotwords.json` | 识别热词：听错的整句 → 正确的整句（`{"板中班": "板中板"}`） |
-| `voiceprint` | `data/voiceprint.json` | 声纹：`enabled` / `threshold` / `followup` / `enrolled_at`；**模板 `template` 不出本机** |
+| `voiceprint` | `data/voiceprint.json` | 声纹：`enabled` / `threshold` / `followup` / `enrolled_at` + 本机模板 `template` |
 | `tts` | `data/tts.json` | 语音朗读：`enabled` / `voice`（音色关键字）/ `rate`（语速 120~320） |
 
 都是同一结构的 JSON，所以网页上编辑和本机文件完全对等，不做字段转换。
-声纹是唯一有本地专属字段的一项：`cloud.py` 里 `LOCAL_ONLY = {"voiceprint": ("template",)}`，
-推的时候摘掉、拉的时候用本机那份填回去，所以云端永远看不到你的声纹向量。
+0.2.0 起**取消了 `LOCAL_ONLY`**：八份数据整体同步到这台设备，声纹模板也不再特殊对待。
+秘密不在这八份数据里——密码、网关令牌和模型 Key 只存在于 Windows 用户环境变量，
+网页拿到的只有掩码，改 Key 走「公钥加密 → 客户端解密 → 写环境变量」这条单向通道。
 
 ## 「AI 模型」这个标签：多通道轮转
 
@@ -36,16 +41,18 @@
 ```json
 {"providers": [
   {"name": "智谱 GLM（免费·看图）", "base_url": "https://open.bigmodel.cn/api/paas/v4",
-   "model": "glm-4.6v-flash", "api_key": "填你的", "vision": true, "max_tokens": 1024, "temperature": 0.2},
+   "model": "glm-4.6v-flash", "api_key_env": "VOXANCE_LLM_KEY_ZHIPU", "key_hint": "••••••••abcd",
+   "vision": true, "max_tokens": 1024, "temperature": 0.2},
   {"name": "Agnes（免费·看图）", "base_url": "https://apihub.agnes-ai.com/v1",
-   "model": "agnes-2.5-flash", "api_key": "填你的", "vision": true, "max_tokens": 1024, "temperature": 0.2}
+   "model": "agnes-2.5-flash", "api_key_env": "VOXANCE_LLM_KEY_AGNES", "key_hint": "••••••••wxyz",
+   "vision": true, "max_tokens": 1024, "temperature": 0.2}
 ]}
 ```
 
 - 顺序就是优先级：**主力通道**超时 / 限流 / 报 401 / 5xx，就自动换下一条重发同一轮；上次成功那条下次优先，主用一直好就一直在主用
 - 全挂才回一句人话（比如「所有模型通道都连不上」「429 限流」），不会把整个助手卡死
 - 每条可以勾「能看图」：不勾的通道不会收到截图（省 token，也避免纯文本模型被 400 打回）
-- 旧的单条扁平配置（只有 `base_url` / `model` / `api_key`）会自动当成第一条通道，老配置不用手改
+- 旧的单条扁平配置（只有 `base_url` / `model` / `api_key`）会自动当成第一条通道，**其中旧的 `api_key` 明文会被丢弃**，需要重新在网页填一次（走加密投递）
 - 优先级：环境变量 > `.env` > 网页里存的 `data/llm.json`；`.env` 里给了 Key 就排到第一位，其余当备用
 - 生效时机：本机每次处理指令前 stat 一下 `data/llm.json`，变了就换客户端——不用重启进程
 - 标签里的 OpenAI / DeepSeek / 通义 / 智谱 / Ollama 预设按钮会填到**当前那张卡**，Key 默认打码，点眼睛才明文
