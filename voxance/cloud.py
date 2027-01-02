@@ -2,10 +2,13 @@
 
 云端是 Tiana 上的一个 Go 后端（function：voxance 配置同步），
 它自己不存东西，读写的是云数据库里那张 kv 表，七行对应本机的七个文件：
-macros.json / marks.json / apps.json / aliases.json / llm.json / hotwords.json / voiceprint.json。
+macros.json / marks.json / apps.json / aliases.json / llm.json / hotwords.json / voiceprint.json / tts.json。
 
 hotwords.json 是「识别热词」那一页的落点（听错 -> 正确的替换表），
 本机按 mtime 热更新（见 hotwords.py），网页保存后下一句话就生效。
+
+tts.json 是「语音朗读」那一页的落点（开关、音色关键字、语速），
+本机主循环按 mtime 热重载，改完 2 秒内生效，不用重启待命。
 
 voiceprint.json 是「声纹」那一页的落点。注意它里面有两类东西：
 开关和阈值（enabled / threshold / enrolled_at）可以跨设备同步，
@@ -35,7 +38,7 @@ from urllib.request import Request, urlopen
 
 log = logging.getLogger("voxance.cloud")
 
-KEYS = ("macros", "marks", "apps", "aliases", "llm", "hotwords", "voiceprint")
+KEYS = ("macros", "marks", "apps", "aliases", "llm", "hotwords", "voiceprint", "tts")
 
 # 这些文件名和 KEYS 一一对应，顺序别改
 FILES = {
@@ -46,6 +49,7 @@ FILES = {
     "llm": "llm.json",
     "hotwords": "hotwords.json",
     "voiceprint": "voiceprint.json",
+    "tts": "tts.json",
 }
 
 # 只留在本机的字段：声纹模板绑的是「这台机器 + 这支麦克风 + 这个人」，

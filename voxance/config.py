@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import paths
+from . import paths, ttssettings
 
 # 安装根与可写目录的判定统一放在 paths 里：装进 MSIX 后程序目录只读，
 # data/ 必须落到 %LOCALAPPDATA%\voxance\data，不能靠 __file__ 拼路径。
@@ -268,6 +268,8 @@ class Config:
         lang = _str("VOXANCE_LANGUAGE", "zh").lower()
         cf = cloud_file()
         lf = llm_file(data_dir)
+        # 朗读设置：环境变量优先，没配就用 data/tts.json（窗口和网页改的都是它）
+        ts = ttssettings.settings(ttssettings.file_path(), lang=lang)
         providers = llm_profiles(lf)
 
         # 环境变量还是老大：给了 Key 就排到第一位，其余照旧当备用
@@ -298,7 +300,7 @@ class Config:
             temperature=first.temperature if first else _float("VOXANCE_TEMPERATURE", 0.2),
             llm_providers=providers,
             language=lang,
-            tts_voice=_str("VOXANCE_TTS_VOICE", "Huihui" if lang == "zh" else "Zira"),
+            tts_voice=_str("VOXANCE_TTS_VOICE", ts["voice"] or ("Huihui" if lang == "zh" else "Zira")),
             asr_engine=_str("VOXANCE_ASR", "sensevoice").lower(),
             asr_model=_str("VOXANCE_ASR_MODEL", "medium"),
             asr_device=os.environ.get("VOXANCE_INPUT_DEVICE", "").strip() or None,
@@ -312,8 +314,8 @@ class Config:
             dictate_hotkey=_str("VOXANCE_DICTATE_HOTKEY", "<ctrl>+<alt>+d"),
             auto_send=_bool("VOXANCE_AUTO_SEND", True),
             silence_hold=_float("VOXANCE_SILENCE_HOLD", 1.3),
-            tts_enabled=_bool("VOXANCE_TTS", True),
-            voice_rate=_int("VOXANCE_VOICE_RATE", 200),
+            tts_enabled=_bool("VOXANCE_TTS", ts["enabled"]),
+            voice_rate=_int("VOXANCE_VOICE_RATE", ts["rate"]),
             stop_phrase=_str("VOXANCE_STOP_PHRASE", "结束" if lang == "zh" else "amber"),
             grid_cells=_int("VOXANCE_GRID_CELLS", 500),
             data_dir=data_dir,

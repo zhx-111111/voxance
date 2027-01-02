@@ -1,6 +1,6 @@
 """voxance 客户端：装在本机上的设置窗口。
 
-四个页签，都是「改了马上生效」，不用重启语音待命：
+五个页签，都是「改了马上生效」，不用重启语音待命：
 
   · 开始使用 —— 装完必做的三步：下模型、开开机待命、通麦克风权限。
     后两步直接 `ms-settings:` 跳到系统设置页，不用自己去一层层点。
@@ -8,9 +8,11 @@
     选中一条就能一键存成应用别名，以后说别名就能开。
   · 应用别名 —— 增删改 data/apps.json（和网页管理站、云同步是同一份）。
   · 声纹    —— 开关、阈值、免唤醒续说秒数，以及注册 / 测试 / 清除。
+  · 朗读    —— 念不念、用哪个音色、多快，带试听；和网页「语音朗读」是同一份 tts.json。
 
 为什么不需要重启：声纹的开关、阈值、续说秒数每次判定都重新读 voiceprint.json；
-应用别名在 apps.user_table() 里按文件 mtime 热重载。网页改完也是同一条路。
+应用别名在 apps.user_table() 里按文件 mtime 热重载；朗读设置由主循环每 2 秒对一次
+tts.json 的 mtime。网页改完也是同一条路。
 """
 from __future__ import annotations
 
@@ -24,7 +26,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from . import apps, clientlogic as L, config, envcheck, index, paths as P, voiceprint
+from . import apps, clientlogic as L, config, envcheck, index, paths as P, ttssettings, voiceprint
 
 try:  # 没有 tkinter 的机器（少数 Linux 服务器）也要能 import 这个模块
     import tkinter as tk
@@ -156,15 +158,18 @@ class Client:
         tab1 = tk.Frame(self.book, bg=BG)
         tab2 = tk.Frame(self.book, bg=BG)
         tab3 = tk.Frame(self.book, bg=BG)
+        tab4 = tk.Frame(self.book, bg=BG)
         self.book.add(tab0, text="  开始使用  ")
         self.book.add(tab1, text="  本机应用  ")
         self.book.add(tab2, text="  应用别名  ")
         self.book.add(tab3, text="  声纹  ")
+        self.book.add(tab4, text="  朗读  ")
 
         self._build_setup_tab(tab0)
         self._build_apps_tab(tab1)
         self._build_alias_tab(tab2)
         self._build_voice_tab(tab3)
+        self._build_tts_tab(tab4)
 
         bar = tk.Frame(self.root, bg=CARD)
         bar.pack(fill="x", side="bottom")
@@ -606,6 +611,114 @@ class Client:
 
     # ------------------------------------------------------------ 声纹页
 
+    # ------------------------------------------------------------ 朗读页
+
+    def _build_tts_tab(self, parent: Any) -> None:
+        """念不念、用什么音色、多快。"讲台"场景最常被问的两个问题都在这一页。"""
+        card = tk.Frame(parent, bg=CARD)
+        card.pack(fill="x", padx=12, pady=(12, 8))
+
+        self.tts_state = tk.Label(card, text="", bg=CARD, fg=FG, font=self.font,
+                                  anchor="w", justify="left")
+        self.tts_state.pack(fill="x", padx=16, pady=(14, 4))
+        self.tts_hint = tk.Label(card, text="", bg=CARD, fg=MUTED, font=self.font_small,
+                                 anchor="w", justify="left")
+        self.tts_hint.pack(fill="x", padx=16, pady=(0, 12))
+
+        self.t_enabled = tk.BooleanVar(value=True)
+        tk.Checkbutton(card, text="让助手把回话念出来（关掉只看屏幕提示条，功能照常）",
+                       variable=self.t_enabled, bg=CARD, fg=FG, selectcolor=CARD,
+                       activebackground=CARD, activeforeground=ACCENT, font=self.font,
+                       anchor="w").pack(fill="x", padx=16, pady=(0, 6))
+
+        row1 = tk.Frame(card, bg=CARD)
+        row1.pack(fill="x", padx=16, pady=4)
+        tk.Label(row1, text="音色", bg=CARD, fg=MUTED, font=self.font_small,
+                 width=10, anchor="w").pack(side="left")
+        names = ttssettings.voices()
+        self.t_voice_names = names
+        self.t_voice = tk.StringVar(value="")
+        box = ttk.Combobox(row1, textvariable=self.t_voice, width=34, values=names,
+                           font=self.font_small)
+        box.pack(side="left")
+        if not names:
+            box.configure(state="normal")
+        tk.Label(row1, text="（可只填关键字，如 Huihui / Xiaoxiao）", bg=CARD, fg=MUTED,
+                 font=self.font_small).pack(side="left", padx=8)
+
+        row2 = tk.Frame(card, bg=CARD)
+        row2.pack(fill="x", padx=16, pady=(4, 12))
+        tk.Label(row2, text="语速", bg=CARD, fg=MUTED, font=self.font_small,
+                 width=10, anchor="w").pack(side="left")
+        self.t_rate = tk.IntVar(value=ttssettings.DEFAULT_RATE)
+        tk.Scale(row2, from_=ttssettings.MIN_RATE, to=ttssettings.MAX_RATE, resolution=10,
+                 orient="horizontal", variable=self.t_rate, bg=CARD, fg=FG,
+                 troughcolor=LINE, highlightthickness=0, length=320,
+                 font=self.font_small, activebackground=ACCENT).pack(side="left")
+        tk.Label(row2, text="200 是常态；赶时间往 240~280 调，讲台吵就往 180 调",
+                 bg=CARD, fg=MUTED, font=self.font_small).pack(side="left", padx=10)
+
+        act = tk.Frame(parent, bg=BG)
+        act.pack(fill="x", padx=12)
+        self._button(act, "试听一句", self._preview_tts, primary=True).pack(side="left")
+        self._button(act, "保存朗读设置", self._save_tts).pack(side="left", padx=8)
+
+        note = tk.Label(
+            parent,
+            text="和网页管理站「语音朗读」那一页是同一份 data/tts.json：这边改完立刻生效，"
+                 "网页改完 2 秒内跟上，都不用重启待命。试听用的是保存前的当前选择。",
+            bg=BG, fg=MUTED, font=self.font_small, anchor="w", justify="left")
+        note.pack(fill="x", padx=12, pady=(10, 0))
+
+    def _refresh_tts(self) -> None:
+        try:
+            st = ttssettings.settings(ttssettings.file_path(), lang=self.cfg.language)
+        except Exception as e:
+            self.tts_state.configure(text=f"读不到朗读设置：{e}", fg=ERR)
+            return
+        self.tts_state.configure(
+            text=f"朗读：{'开' if st['enabled'] else '关'}　音色 {st['voice']}　语速 {st['rate']}",
+            fg=OK if st["enabled"] else WARN)
+        extra = "音色列表读不到（非 Windows 或没装 SAPI），可以手填关键字" \
+            if not self.t_voice_names else f"本机可用音色 {len(self.t_voice_names)} 个"
+        comp = "被环境变量 VOXANCE_TTS* 固定，改文件不生效" \
+            if ("VOXANCE_TTS" in os.environ or "VOXANCE_TTS_VOICE" in os.environ) else \
+            "网页和窗口改的是同一个文件"
+        self.tts_hint.configure(text=f"{extra}　·　{comp}")
+        self.t_enabled.set(bool(st["enabled"]))
+        self.t_voice.set(str(st["voice"]))
+        self.t_rate.set(int(st["rate"]))
+
+    def _save_tts(self) -> None:
+        try:
+            st = ttssettings.set_all(enabled=bool(self.t_enabled.get()),
+                                     rate=int(float(self.t_rate.get())),
+                                     voice=str(self.t_voice.get()).strip(),
+                                     lang=self.cfg.language)
+        except Exception as e:
+            messagebox.showerror(TITLE, f"保存失败：{e}")
+            return
+        self._status(f"朗读已保存：{'开' if st['enabled'] else '关'}，"
+                     f"音色 {st['voice']}，语速 {st['rate']}（2 秒内生效）")
+        self._refresh_tts()
+        self._sync_async()
+
+    def _preview_tts(self) -> None:
+        """先按窗口上当前的三个值存一份再念，这样试听听到的就是待会儿要用的。"""
+        try:
+            ttssettings.set_all(enabled=True, rate=int(float(self.t_rate.get())),
+                                voice=str(self.t_voice.get()).strip(), lang=self.cfg.language)
+        except Exception:
+            pass
+        self._status("正在试听…")
+        text = "你好，我是希沃语音。这句话用的是现在的音色和语速。"
+
+        def work() -> None:
+            ok, msg = ttssettings.preview(text, lang=self.cfg.language)
+            self._q.put(("tts", (ok, msg)))
+
+        threading.Thread(target=work, daemon=True).start()
+
     def _build_voice_tab(self, parent: Any) -> None:
         card = tk.Frame(parent, bg=CARD)
         card.pack(fill="x", padx=12, pady=(12, 8))
@@ -858,6 +971,7 @@ class Client:
         self._fill_tree()
         self._fill_alias_tree()
         self._refresh_voice()
+        self._refresh_tts()
         self._sync_text("仅本机" if not getattr(self.cloud, "enabled", False) else "已配云同步")
         if not self.entries:
             self._status("还没扫到本机程序：点右上「重新扫描本机程序」")
@@ -895,6 +1009,10 @@ class Client:
                 elif kind == "modelbusy":
                     self._downloading = False
                     self._refresh_setup()
+                elif kind == "tts":
+                    ok, msg = payload if isinstance(payload, tuple) else (False, str(payload))
+                    self._status(str(msg))
+                    self.tts_state.configure(fg=OK if ok else ERR)
                 elif kind == "mic":
                     res = payload or {}
                     state = res.get("state", "unknown")

@@ -15,7 +15,8 @@ from typing import Callable
 
 log = logging.getLogger("voxance.speech")
 
-LEAD_SILENCE_MS = 300  # 蓝牙/省电输出设备起播会吞掉第一个字
+LEAD_SILENCE_MS = 300
+RECONFIG = "\x00reconfig"   # 队列里的重建标记：只有音色变了才塞  # 蓝牙/省电输出设备起播会吞掉第一个字
 
 
 class Speaker:
@@ -57,6 +58,33 @@ class Speaker:
     def set_rate(self, rate: int) -> None:
         self._rate = rate
 
+    def can_speak(self) -> bool:
+        """这台机器上到底有没有能出声的引擎。窗口的「试听」先问它，别让人以为是静音。"""
+        try:
+            return self._make_speak_fn() is not None
+        except Exception:
+            return False
+
+    def reconfigure(self, enabled: bool | None = None, rate: int | None = None,
+                    voice: str | None = None) -> None:
+        """网页/窗口改了朗读设置就调它：不重启待命，也不等下一句。
+
+        音色变了必须让朗读线程重建引擎（SAPI 的 SpVoice 是绑死音色的），
+        所以往队列塞一个重建标记；纯改语速/开关就不必重建。
+        """
+        rebuild = False
+        if rate is not None:
+            self._rate = int(rate)
+        if voice is not None and str(voice) != self._voice_hint:
+            self._voice_hint = str(voice)
+            rebuild = True
+        if enabled is not None:
+            self.enabled = bool(enabled)
+        if self.enabled:
+            self.start()
+        if rebuild and self._thread is not None:
+            self._queue.put(RECONFIG)
+
     # ---------------- 内部 ----------------
 
     def _run(self) -> None:
@@ -68,6 +96,13 @@ class Speaker:
             text = self._queue.get()
             if text is None:
                 return
+            if text == RECONFIG:
+                again = self._make_speak_fn()
+                if again is None:
+                    self.enabled = False
+                    return
+                speak = again
+                continue
             if not text.strip():
                 continue
             self._speaking.set()

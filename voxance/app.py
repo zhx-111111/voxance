@@ -11,12 +11,13 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 
 import numpy as np
 
-from . import apps, cloud, fileindex, macros, tools
+from . import apps, cloud, fileindex, macros, ttssettings, tools
 from .audio import Recorder, Transcriber, log_audio_devices, resolve_input_device
 from .config import Config
 from .dictation import AliasTable, is_stop, postprocess
@@ -82,6 +83,7 @@ class VoxanceApp:
         # 云端同步：没配地址就是个哑对象，所有调用都自短路，不影响本机运行
         self.cloud = cloud.Cloud(cfg.sync_url, cfg.sync_token, cfg.data_dir, gate=cfg.sync_gate)
         self.hud = Hud(cfg.hud_enabled, level_fn=self._mic_level)
+        self._tts_mtime = -1.0   # 朗读设置的 mtime 基线，主循环里用来热重载
 
         self._busy = threading.Lock()
         self._dictating = False
@@ -150,11 +152,35 @@ class VoxanceApp:
 
         try:
             while self._running:
+                self._tts_watch()
                 time.sleep(0.2)
         except KeyboardInterrupt:
             pass
         finally:
             self.shutdown()
+
+    def _tts_watch(self) -> None:
+        """朗读设置的热重载：网页或窗口改了 tts.json，2 秒内跟上，不用重启待命。
+
+        只看 mtime，不解析就别解析 —— 每 2 秒解析一遍 JSON 换来的好处不值当。
+        """
+        path = ttssettings.file_path()
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        if mtime == self._tts_mtime:
+            return
+        self._tts_mtime = mtime
+        st = ttssettings.settings(path, lang=self.cfg.language)
+        # 环境变量优先：显式设过就别让文件把人覆盖了
+        self.speaker.reconfigure(
+            enabled=None if "VOXANCE_TTS" in os.environ else bool(st["enabled"]),
+            rate=None if "VOXANCE_VOICE_RATE" in os.environ else int(st["rate"]),
+            voice=None if "VOXANCE_TTS_VOICE" in os.environ else str(st["voice"]),
+        )
+        log.info("朗读设置已重载：%s，音色 %s，语速 %s",
+                 "开" if st["enabled"] else "关", st["voice"], st["rate"])
 
     def shutdown(self) -> None:
         self._running = False
