@@ -6,10 +6,11 @@
 
 页面上有十一个标签页，全在同一页里切换，不再有单独页面：窗口里有哪些「快捷多步操作」（一句话连点）、光标上有什么标记、
 哪些口头说法对应哪个程序（应用别名）、哪些听错的字要纠正（听写别名）、「识别热词」、「声纹」、「语音朗读」、
-「AI 模型」（接口地址 / 模型名 / API Key + 备用轮转）、「导入导出」、「指令」、「崩溃报告」。
+「AI 模型」（接口地址 / 模型名 / API Key + 备用轮转）、「导入导出」、「唤醒词」、「指令」、「崩溃报告」。
 界面上的「宏」就是「快捷多步操作」，语音触发词不变。
 
-打开页面要先输**同步密码**换一张 12 小时会话票（存 `sessionStorage`）；「退出」会在服务端作废这张票。
+第一次打开是**设置进入密码**（输两遍，≥8 位），之后只登录；登录后拿一张 12 小时会话票（存 `sessionStorage`），「退出」会在服务端作废这张票。
+密码只存 SHA-256 摘要：后端 `gate` 表一行，忘了密码就删这一行回到首次设置。
 右上角还能看到当前设备，页面只读写这台设备的配置，网页与 Windows 客户端各管各的，互不串台。
 第二次打开起有 Service Worker 缓存，断网也能看已有配置，还能「添加到主屏幕」当 PWA 用。
 
@@ -26,6 +27,7 @@
 | `aliases` | `data/aliases.json` | 听写纠错：听错的词 → 正确的词 |
 | `llm` | `data/llm.json` | 大模型接口：`providers[]`，每条含 `base_url` / `model` / `api_key_env`（只存变量名）/ `key_hint`（掩码）/ `vision` / `max_tokens` / `temperature`；**任何 Key 明文都不落这里** |
 | `hotwords` | `data/hotwords.json` | 识别热词：听错的整句 → 正确的整句（`{"板中班": "板中板"}`） |
+| `wake` | `data/wake.json` | 唤醒词：`phrases`（1–6 个，中英混写）/ `threshold`（0.10–0.60） |
 | `voiceprint` | `data/voiceprint.json` | 声纹：`enabled` / `threshold` / `followup` / `enrolled_at` + 本机模板 `template` |
 | `tts` | `data/tts.json` | 语音朗读：`enabled` / `voice`（音色关键字）/ `rate`（语速 120~320） |
 
