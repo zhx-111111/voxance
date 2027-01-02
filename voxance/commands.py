@@ -71,6 +71,10 @@ COMMANDS: tuple[CommandDef, ...] = (
     _c("click", "func", "click:", "mouse", ("点击", "点一下"), repeatable=True),
     _c("right click", "func", "right_click:", "mouse", ("右键", "右键点击"), repeatable=True),
     _c("double click", "func", "double_click:", "mouse", ("双击",), repeatable=True),
+    _c("triple click", "func", "triple_click:", "mouse",
+       ("三击", "点三下", "点三次", "连点三下", "点它三下")),
+    _c("long press", "func", "long_press:", "mouse",
+       ("长按", "按住", "一直按住", "按住不放")),
     _c("screenshot", "func", "screenshot", "system", ("截图", "截个图")),
 
     # ---------------- 窗口 / 系统 ----------------
@@ -162,6 +166,16 @@ def match(text: str) -> tuple[CommandDef, int] | None:
         if cmd.repeatable:
             return cmd, n
         return cmd, 1
+
+    # 「长按 两 秒」：秒在这里是时长，不是重复次数
+    ms = re.search(r"(\d+|[一二两三四五六七八九十]+)\s*秒\s*$", t)
+    if ms:
+        head = t[: ms.start()].strip()
+        cmd = _ALIASES.get(head)
+        if cmd is not None and cmd.value.startswith("long_press"):
+            token = ms.group(1)
+            secs = int(token) if token.isdigit() else _CN_NUM.get(token, 1)
+            return cmd, max(1, min(secs, 10))
 
     # 没有量词、但句尾带个数字：「点击 3」-> 点击一次
     m = re.search(r"[\s]?(\d+|[一二两三四五六七八九十])$", t)
