@@ -5,6 +5,8 @@ __pycache__/
 data/
 *.egg-info/
 .pytest_cache/
+node_modules/
+console/dist/
 
 # PyInstaller / MSIX 打包产物（几十 MB，不入库；图标源图 assets/store 要入库）
 build/
