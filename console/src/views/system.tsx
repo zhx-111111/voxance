@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Card, Btn, Hint, Field, TextInput, Toggle, Slider, Readout } from '../ui';
 import { useStore } from '../store';
-import { clearCrashes, deliverKey, listCrashes, type CrashReport, type Provider } from '../data';
+import { clearCrashes, cleanPhrases, deliverKey, listCrashes, MAX_WAKE_LEN, MAX_WAKE_PHRASES, type CrashReport, type Provider } from '../data';
 import * as Ic from '../icons';
 import type { TabKey } from './basic';
 
@@ -62,18 +62,10 @@ function Voiceprint() {
 
       <Card icon={<Ic.IcMic />} title="判定阈值" tail={<Readout>{th.toFixed(2)}</Readout>}>
         <Slider label="相似度门槛" value={th} onChange={setTh} min={0.3} max={0.9} step={0.01} />
-        <Hint>
-          这句话和注册模板的相似度达到这个数才放行。默认 <b>0.62</b>：真人同人一般 0.7 以上，别人一般 0.4 以下。
-          老被拒就往下调一点（0.55），偶尔放进来别人就往上调（0.68）。
-        </Hint>
       </Card>
 
       <Card icon={<Ic.IcSpeaker />} title="免唤醒续说" tail={<Readout>{Math.round(fu)} 秒</Readout>}>
         <Slider label="续说窗口" value={fu} onChange={setFu} min={5} max={120} step={5} />
-        <Hint>
-          唤醒一次之后，这段时间内接着说就行，不用再喊「希沃希沃」。只有声纹通过（确认是你）才给这个窗口；
-          别人说一句就结束，下一句必须重新唤醒。
-        </Hint>
       </Card>
 
     </>
@@ -108,10 +100,6 @@ function Tts() {
           label={t.enabled ? '回话会念出来' : '只看提示条，不出声'}
           onChange={(on) => void commit('tts', (x) => ({ ...x, enabled: on }))}
         />
-        <Hint>
-          关掉之后助手照样干活、照样在屏幕底部出提示条，只是不出声。课堂/办公室不方便外放时用它，
-          比关整台机器省事。
-        </Hint>
       </Card>
 
       <Card icon={<Ic.IcMic />} title="音色">
@@ -137,18 +125,10 @@ function Tts() {
             </button>
           ))}
         </div>
-        <Hint>
-          填名字里的一段就够，不区分大小写：本机 SAPI 里带这段字的音色会被挑中。中文常用上面前七个，英文后面几个。
-          这台机器上到底装了哪些，见 Windows 客户端「朗读」页的下拉框——那边是直接问 SAPI 要的列表。
-        </Hint>
       </Card>
 
       <Card icon={<Ic.IcSteps />} title="语速" tail={<Readout>{Math.round(rate)}</Readout>}>
         <Slider label="每秒音节" value={rate} onChange={setRate} min={120} max={320} step={10} />
-        <Hint>
-          200 是 Windows 的中位。赶时间往 240~280 调，讲台吵、学生听不清就往 180 调。SAPI 实际只收 -10~10 十档，
-          本机会把这里的数换算过去。
-        </Hint>
       </Card>
 
     </>
@@ -196,7 +176,6 @@ function Llm() {
   };
   return <>
     <Card icon={<Ic.IcChip />} title="模型通道" tail={<span className="pill">{list.length} 条 · 已配置 Key {usable} 条</span>}>
-      <Hint>接口、模型名和备用顺序保存在当前设备配置里。Key 经浏览器 WebCrypto 用这台 Windows 的公钥加密，云端只暂存密文；客户端写入用户环境变量并确认后，云端密文立即删除。</Hint>
     </Card>
     {list.map((p, i) => <Card key={p.id} icon={<Ic.IcChip />} title={i === 0 ? '主力通道' : '备用 ' + i} tail={<>
       <span className={`pill ${p.key_hint ? 'good' : ''}`}>{p.key_hint ? `Key ${p.key_hint}` : keys[p.id] ? '待加密投递' : '未配置 Key'}</span>
@@ -277,11 +256,6 @@ function Sync() {
             复制
           </Btn>
         </div>
-        <Hint>
-          对应本机 <code>data/macros.json</code>、<code>marks.json</code>、<code>apps.json</code>、
-          <code>aliases.json</code>、<code>llm.json</code>、<code>tts.json</code>。装好的 voxance 会自动同步，
-          这里只是手工备份的出口。
-        </Hint>
       </Card>
 
       <Card icon={<Ic.IcSwap />} title="导入">
@@ -298,10 +272,6 @@ function Sync() {
           </Btn>
           {err && <span style={{ color: 'var(--bad)', fontSize: 12.5 }}>{err}</span>}
         </div>
-        <Hint>
-          粘贴本机导出的 JSON（可以是 macros / marks / apps / aliases / llm / hotwords / voiceprint / tts 几段，
-          也可以只给一段），确认后覆盖云端对应部分。
-        </Hint>
       </Card>
 
     </>
@@ -318,7 +288,6 @@ export function CrashView() {
   useEffect(() => { void load(); }, [password]);
   return <>
     <Card icon={<Ic.IcShield />} title="已同意上传的诊断" tail={<Btn onClick={() => void load()} disabled={busy}>{busy ? '读取中…' : '刷新'}</Btn>}>
-      <Hint>只包含版本、脱敏错误与堆栈，不含密码、API Key 或语音。默认开启的是“崩溃后询问”，每次真正上传前仍需在 Windows 弹窗里同意。</Hint>
       {!items.length && <div className="hint">没有报告。</div>}
       {items.map((item) => <details key={item.id} className="crash-item"><summary>{item.created_at} · {item.device_id} · v{item.version}<br /><span>{item.message}</span></summary><pre>{item.stack}</pre></details>)}
     </Card>
@@ -326,9 +295,85 @@ export function CrashView() {
   </>;
 }
 
+
+/* ------------------------------------------------------------------ 唤醒词 */
+
+/** 唤醒词输入：本地先记，离焦或回车才落库，别每敲一个字写一次云端 */
+function PhraseInput({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  return (
+    <TextInput
+      size="sm"
+      value={text}
+      onChange={setText}
+      onBlur={() => onCommit(text)}
+      onEnter={() => onCommit(text)}
+      placeholder="唤醒词"
+    />
+  );
+}
+
+function Wake() {
+  const { data, commit, toast } = useStore();
+  const w = data.wake;
+  const [draft, setDraft] = useState('');
+  const [th, setTh] = useSliderCommit(0.1, 0.6, w.threshold, (n) =>
+    void commit('wake', (x) => ({ ...x, threshold: Math.round(n * 100) / 100 })),
+  );
+  const save = (phrases: string[]) => {
+    const next = cleanPhrases(phrases);
+    if (!next.length) { toast('至少留一个唤醒词'); return; }
+    void commit('wake', (x) => ({ ...x, phrases: next }));
+  };
+  const add = () => {
+    if (!draft.trim()) return;
+    if (w.phrases.length >= MAX_WAKE_PHRASES) { toast(`最多 ${MAX_WAKE_PHRASES} 个`); return; }
+    save([...w.phrases, draft]);
+    setDraft('');
+  };
+
+  return (
+    <>
+      <Card icon={<Ic.IcMic />} title="唤醒词" tail={<span className="pill">{w.phrases.length} 个</span>}>
+        <div className="row">
+          <div style={{ flex: 1, minWidth: 160 }}>
+            <TextInput value={draft} onChange={setDraft} placeholder="新唤醒词" onEnter={add} />
+          </div>
+          <Btn tone="primary" icon={<Ic.IcPlus />} onClick={add}>加一个</Btn>
+        </div>
+      </Card>
+
+      <Card icon={<Ic.IcCommand />} title="已启用">
+        {w.phrases.map((ph, i) => (
+          <div className="item" key={`${ph}-${i}`}>
+            <div className="row tight">
+              <div style={{ flex: 1, minWidth: 140 }}>
+                <PhraseInput value={ph} onCommit={(nv) => {
+                  const text = nv.trim().slice(0, MAX_WAKE_LEN);
+                  if (!text || text === ph) return;
+                  const next = [...w.phrases];
+                  next[i] = text;
+                  save(next);
+                }} />
+              </div>
+              <Btn tone="danger" icon={<Ic.IcTrash />} disabled={w.phrases.length <= 1} onClick={() => save(w.phrases.filter((_, k) => k !== i))} />
+            </div>
+          </div>
+        ))}
+      </Card>
+
+      <Card icon={<Ic.IcSpeaker />} title="唤醒灵敏度" tail={<Readout>{th.toFixed(2)}</Readout>}>
+        <Slider label="阈值" value={th} onChange={setTh} min={0.1} max={0.6} step={0.01} />
+      </Card>
+    </>
+  );
+}
+
 export function SystemViews({ tab }: { tab: TabKey }) {
   if (tab === 'voiceprint') return <Voiceprint />;
   if (tab === 'tts') return <Tts />;
+  if (tab === 'wake') return <Wake />;
   if (tab === 'llm') return <Llm />;
   return <Sync />;
 }

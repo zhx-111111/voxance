@@ -14,6 +14,7 @@ export type TabKey =
   | 'commands'
   | 'voiceprint'
   | 'tts'
+  | 'wake'
   | 'llm'
   | 'sync';
 
